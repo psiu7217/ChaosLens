@@ -112,7 +112,8 @@ public partial class Card : Window
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
         Exact.Content = q.WiderLink ? "Шире  ↗" : Comparison.ByDamage(q.Keys) || q.Keys.Any(k => k.Combined || k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
-        Exact.ToolTip = q.WiderLink ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
+        Exact.ToolTip = q.WiderLink && q.Keys.Any(k => Comparison.PerSocket(k.Key)) ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
+            q.WiderLink ? "Сравнить тот же уникальный предмет без части фильтров свойств" :
             q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
         Visible(Controls, q.Trade != "" || q.Strict != "" || q.DetailCount > 0);
         Visible(More, q.DetailCount > 0);

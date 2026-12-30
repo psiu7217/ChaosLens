@@ -45,6 +45,37 @@ internal static class ModifierChecks
                 listing = new { price = new { type = "~b/o", amount = 10, currency = "exalted" }, account = new { name = "seller" }, indexed = now }
             })!.AsObject();
 
+        var helmText = Read("deidbell-ru.txt");
+        var helm = Item.Parse(helmText);
+        var helmetKeys = Comparison.ForTrade(helm);
+        var helmetQuery = Comparison.Query(helm, helmetKeys)!;
+        test(helm.English == "Deidbell" && helm.BaseEn == "Elite Greathelm" && helm.Level == 80 && helm.Armour == 290 &&
+            helmetQuery["name"]!.ToString() == helm.English && helmetQuery["type"]!.ToString() == helm.BaseEn,
+            "Deidbell identity, base and level");
+        test(helmetKeys.Select(k => k.TradeId).SequenceEqual(["explicit.stat_1062208444", "explicit.stat_1316278494",
+            "explicit.stat_2567751411", "explicit.stat_4080418644"]) && helmetKeys.Select(k => k.Roll).SequenceEqual([64d, 23, 25, 17]) &&
+            !helmetQuery.ToString().Contains("stat_2866361420") && !helmetQuery.ToString().Contains("stat_11014011"),
+            "local armour, warcry speed and area, strength, no constant corpse roll");
+        var englishHelmet = Item.Parse("Item Class: Helmets\nRarity: Unique\nDeidbell\nElite Greathelm\n--------\nEzomyte Helmet: Item Level: 80\nArmour: 290\n--------\n64% increased Armour\n+17 to Strength\n23% increased Warcry Speed\nWarcries Explode Corpses dealing 10% of their Life as Physical Damage\nWarcry Skills have 25% increased Area of Effect");
+        test(englishHelmet.Level == 80 && JsonNode.DeepEquals(helmetQuery, Comparison.Query(englishHelmet, Comparison.ForTrade(englishHelmet))),
+            "Deidbell RU and EN use identical filters");
+        var listedHelm = ListingRow("Unique", "Deidbell", "Elite Greathelm",
+            ["64% increased [Armour|Armour]", "+18 to [Strength|Strength]", "29% increased [Warcry|Warcry] Speed",
+             "[Warcry|Warcries] Explode [Corpse|Corpses] dealing 10% of their Life as [Physical] Damage",
+             "[Warcry|Warcry] Skills have 23% increased Area of Effect"], 80);
+        test(TradeClient.Parse(listedHelm, helm, helmetKeys)?.Rolls.SequenceEqual([64d, 29, 23, 18]) == true, "Trade listing maps all four Deidbell rolls");
+        var global = Item.Parse("Rarity: Unique\nSample\nGold Ring\n--------\n64% increased Armour\n+21 to maximum Energy Shield");
+        test(global.Ids["#% increased armour"] == "explicit.stat_2866361420" &&
+            global.Ids["# to maximum energy shield"] == "explicit.stat_3489782002", "accessories retain global IDs");
+        var armour = Item.Parse("Rarity: Magic\nElite Greathelm\n--------\nItem Level: 80\n64% increased Armour (fractured)\n+21 to Armour");
+        test(armour.Affixes.Select(k => k.TradeId).SequenceEqual(["fractured.stat_1062208444", "explicit.stat_3484657501"]),
+            "local armour is selected before converting to fractured ID");
+        var defence = Item.Parse("Rarity: Rare\nSample\nOrnate Greaves\n--------\nItem Level: 80\n+22 to Evasion Rating\n63% increased Evasion Rating\n+44 to maximum Energy Shield");
+        test(defence.Ids["# to evasion rating"] == "explicit.stat_53045048" && defence.Ids["#% increased evasion rating"] == "explicit.stat_124859000" &&
+            defence.Ids["# to maximum energy shield"] == "explicit.stat_4052037485", "local energy shield and evasion");
+        var shield = Item.Parse("Rarity: Rare\nSample\nBlacksteel Tower Shield\n--------\nItem Level: 80\n20% increased Block Chance");
+        test(shield.Ids["#% increased block chance"] == "explicit.stat_2481353198", "local block chance");
+
         string[] rolls = ["[Gain] 26% of Damage as Extra [Fire] Damage", "+139 to maximum Mana",
             "+3 to Level of all [Cold|Cold] [Spell|Spell] Skills", "+21 to [Intelligence]", "Gain 41 Mana per enemy killed", "33% increased [Decay] inflicted"];
         var other = ListingRow("Rare", "Other", "Attuned Wand", rolls, 79);

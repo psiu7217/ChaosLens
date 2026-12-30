@@ -216,6 +216,14 @@ internal static class TradeChecks
         var stillEmpty = await EmptySearch();
         test(noMatch.Count == 1 && stillEmpty.Reused && !stillEmpty.Live && empty.Value == null && stillEmpty.Value == null &&
             stillEmpty.Trade.EndsWith("/none"), "empty search result can be reopened without contacting Trade");
+        var noHelm = new Fake((_, _) => Reply(new { id = "empty-helm", result = Array.Empty<string>(), total = 0 }));
+        var missingUnique = Item.Parse("Rarity: Unique\nUnlisted Helmet\nElite Greathelm\n--------\n64% increased Armour\nSockets: S S\nCorrupted");
+        var fewer = Comparison.ForTrade(missingUnique).Where(k => k.Exact).ToArray();
+        var missingQuote = await Valuation.Check(missingUnique, client: new(noHelm), fixedRates: rates);
+        test(noHelm.Count == 2 && missingQuote.Value == null && missingQuote.WiderLink && missingQuote.Trade.EndsWith("/empty-helm") &&
+            fewer.Single().TradeId == "@rune_sockets" && missingQuote.Strict == Comparison.Link(Comparison.Query(missingUnique, fewer)!) &&
+            !missingQuote.Source.Contains("poe.ninja") && !missingQuote.Reason.Contains("интернет"),
+            "zero unique results keep sockets and corruption on manual wider link, no imaginary feed failure");
         var morior = Item.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "morior-ru.txt")));
         var moriorListing = JsonSerializer.SerializeToNode(Row("a"))!.AsObject();
         moriorListing["item"] = JsonSerializer.SerializeToNode(new

@@ -43,9 +43,13 @@ public static partial class Comparison
     static KeyStat[] UniqueRolls(Item it, List<KeyStat> ranked)
     {
         var rolls = new List<KeyStat>();
+        bool deidbell = it.English == "Deidbell";
         foreach (var (key, value) in it.Explicit)
         {
             if (value <= 0 || !it.Ids.TryGetValue(key, out string? id) || !id.StartsWith("explicit.")) continue;
+            // Deidbell's 10% corpse explosion is fixed. Compare the four
+            // variable rolls, including both warcry modifiers.
+            if (deidbell && key == "warcries explode corpses dealing #% of their life as physical damage" && value == 10) continue;
             var known = ranked.FirstOrDefault(k => k.Key == key);
             if (Variant(it) && !PerSocket(key) && key != Defence) continue;
             if (!PerSocket(key) && (key.Contains("reduced") || key.Contains("less ") || key.Contains("damage taken") ||
@@ -53,6 +57,11 @@ public static partial class Comparison
             string label = key switch
             {
                 Defence => "Защита %",
+                "#% increased armour" => "Броня %",
+                "#% increased evasion rating" => "Уклонение %",
+                "#% increased block chance" => "Шанс блока %",
+                "#% increased warcry speed" => "Скорость кличей %",
+                "warcry skills have #% increased area of effect" => "Область кличей %",
                 "# life regeneration per second per socket filled" => "Реген. / гнездо",
                 "#% increased global armour, evasion and energy shield per socket filled" => "Защита / гнездо %",
                 "#% to all elemental resistances per socket filled" => "Стихии / гнездо %",
@@ -71,7 +80,7 @@ public static partial class Comparison
             };
             rolls.Add(new(key, label, value, PerSocket(key) ? 250 : known?.Rank ?? 48, id, BonusLevel(key)));
         }
-        var result = rolls.OrderByDescending(s => s.Rank).DistinctBy(s => s.TradeId).Take(Variant(it) ? 4 : 3).ToList();
+        var result = rolls.OrderByDescending(s => s.Rank).DistinctBy(s => s.TradeId).Take(Variant(it) || deidbell ? 4 : 3).ToList();
         if (it.Sockets > 0 && (Variant(it) || it.V("extra_sockets") > 0))
             result.Add(new("extra_sockets", "Гнёзда", it.Sockets, 100, "@rune_sockets", true));
         return result.ToArray();

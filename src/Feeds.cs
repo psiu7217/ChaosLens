@@ -33,7 +33,7 @@ public static class Feeds
             "Jewel" => "UniqueJewels",
             "Relic" => "UniqueSanctumRelics",
             "TowerAugment" => "UniqueTablets",
-            "Helmet" or "Body Armour" or "Boots" or "Gloves" or "Shield" or "Targe" or "CrestShield" or "Buckler" or "Focus" => "UniqueArmours",
+            _ when i.ArmourPiece => "UniqueArmours",
             _ => "UniqueWeapons"
         };
         var s = Clean(i.English);

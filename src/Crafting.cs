@@ -34,17 +34,6 @@ public static class Crafting
     public const string Crit = "#% increased critical hit chance";
     public static KeyStat? Affix(Item it, string key, string trade, double roll, string text, bool fractured)
     {
-        // Exiled Exchange 2 has different local and global IDs for these templates.
-        if (it.Weapon || it.Category is "Wand" or "Staff" or "Sceptre")
-            trade = key switch
-            {
-                Crit => "explicit.stat_2375316951",
-                Comparison.Attack => "explicit.stat_210067635",
-                "# to accuracy rating" => "explicit.stat_691932474",
-                "# to all attributes" => "explicit.stat_2897413282",
-                "dazes on hit" => "explicit.stat_2933846633",
-                _ => trade
-            };
         if (!trade.StartsWith("explicit.") || roll <= 0) return null;
         if (fractured) { it.Fractured = true; trade = trade.Replace("explicit.", "fractured."); }
         string label = key switch

@@ -13,7 +13,13 @@ public static class Lexicon
         foreach (var (k, v) in data[1]) Mods.TryAdd(Clean(k), v);
     }
     public static string[] Item(string name) => Names.GetValueOrDefault(Clean(name)) ?? [name, "", "", ""];
-    public static string[]? Match(string template) => Mods.GetValueOrDefault(template);
+    public static string[]? Match(string template, Item? item = null)
+    {
+        string? scope = item?.ArmourPiece == true ? "armour" :
+            item is { Weapon: true } or { Caster: true } ? "weapon" : null;
+        if (scope != null && Mods.TryGetValue(scope + "|" + template, out var local)) return local;
+        return Mods.GetValueOrDefault(template);
+    }
 }
 
 public class Item
@@ -32,6 +38,8 @@ public class Item
     internal int ExplicitLines;
     public KeyStat? Granted;
     public bool Caster => Category is "Wand" or "Staff" or "Sceptre";
+    internal bool ArmourPiece => Category is "Helmet" or "Body Armour" or "Boots" or "Gloves" or
+        "Shield" or "Targe" or "CrestShield" or "Buckler" or "Focus";
     public readonly List<string> Unknown = new();
     public readonly HashSet<string> Top = new();
     public readonly Dictionary<string, double> Damage = new();
@@ -135,7 +143,7 @@ public class Item
             if (l is "fractured item" or "расколотый предмет") { it.Fractured = true; continue; }
             if (l is "mirrored" or "отражено" or "освящено" or "sanctified" or "desecrated" || l.Contains("unrevealed") || l.Contains("нераскрыт")) it.Special = true;
             if (it.Category == "Shield" && l is "дарует умение: поднять щит" or "grants skill: raise shield") continue;
-            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace|флакон|flask|life flask|mana flask):\s*(?=уровень предмета:|item level:)", "");
+            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace|флакон|flask|life flask|mana flask|шлем эзомитского происхождения|ezomyte helmet):\s*(?=уровень предмета:|item level:)", "");
             var parts = l.Split(':', 2);
             if (parts.Length == 2)
             {
@@ -203,7 +211,7 @@ public class Item
             string clean = Tags.Replace(Ranges.Replace(l, ""), "").Trim();
             var numbers = Numbers.Matches(clean).Select(m => Number(m.Value)).ToArray();
             string pattern = Numbers.Replace(clean, "#").Replace("+#", "#");
-            var matched = Lexicon.Match(pattern);
+            var matched = Lexicon.Match(pattern, it);
             if (matched == null)
             {
                 if (!inMods || socketMod || l.StartsWith("bonded:") || l.StartsWith("связано:")) continue;

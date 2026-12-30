@@ -56,13 +56,27 @@ public static class Valuation
         if (offline || gear)
         {
             q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + fallback;
-            if (gear && saved == null && !i.CraftBase && !i.IsWaystone && !Comparison.NeedsExactCache(i)) q.Source = i.Kind == "rare" ? "Снимок StashSage" : "Кэш poe.ninja";
+            if (gear && saved == null && !i.CraftBase && !i.IsWaystone && !Comparison.NeedsExactCache(i))
+                q.Source = i.Kind == "rare" ? "Снимок StashSage" : q.Value != null ? "Кэш poe.ninja" : "";
             if (gear && !offline)
             {
                 if (missing is { SearchUrl.Length: > 0 })
                 {
                     q.Trade = missing.SearchUrl;
                     q.HasSearchEvidence = true;
+                    if (q.Value == null && i.Kind == "unique" && !Comparison.Variant(i))
+                    {
+                        q.Foot = "Trade 2  ·  без оценки";
+                        // Keep the base, name, corruption, sockets and exact rolls.
+                        // A broader search is for manual comparison only.
+                        var essential = q.Keys.Where(k => k.Exact).ToArray();
+                        if (essential.Length < q.Keys.Length && Comparison.Query(i, essential) is { } wider)
+                        {
+                            q.Strict = Comparison.Link(wider);
+                            q.WiderLink = true;
+                            q.Reason = "Для оценки мало близких лотов. «Шире» покажет тот же предмет без ограничений на часть свойств.";
+                        }
+                    }
                 }
                 if (missing is { Evidence.Length: > 0 }) q.Reason = missing.Evidence;
                 if (q.Strict == q.Trade) q.Strict = "";
@@ -119,7 +133,12 @@ public static class Valuation
         bool unique = i.Kind == "unique";
         var feed = await Feeds.Get(cat, offline);
         q.Source = unique ? "Уникальный · лоты" : "Обмен · за штуку";
-        if (feed == null || feed.Chaos <= 0) { q.Reason = "Нет данных poe.ninja для этой лиги. Проверь интернет."; return q; }
+        if (feed == null || feed.Chaos <= 0)
+        {
+            q.Reason = offline ? "Сохранённой цены для этого предмета нет. Сверь лоты на Trade." :
+                "Нет данных poe.ninja для этой лиги. Попробуй позже.";
+            return q;
+        }
         q.Foot = "poe.ninja  ·  " + LocalStamp(feed.Stamp) + (feed.Age.TotalHours > 2 ? "   ·   кэш" : "");
         JsonNode? row;
         if (unique)

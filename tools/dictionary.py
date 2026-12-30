@@ -17,7 +17,13 @@ for lang in ("ru", "en"):
         category = row.get("craftable", {}).get("category", "")
         items.setdefault(name, [eng, category, row.get("tradeTag",""), row.get('unique',{}).get("base","")])
     for row in lines("stats", lang):
-        for stat in reversed(row.get("stats", [row])):
+        # A local defence/weapon roll and a global bonus can have identical
+        # text. Preserve EE2's category-specific choice alongside the default.
+        resolve = row.get("resolve", {})
+        tests = (resolve.get("test") or []) if resolve.get("strat") == "select" else []
+        stats = row.get("stats", [row])
+        for index in reversed(range(len(stats))):
+            stat = stats[index]
             ids = (stat.get("trade") or {}).get("ids") or {}
             ref = stat.get("ref","").lower()
             if not ref or not any(k in ids for k in ("explicit","implicit","crafted","desecrated","fractured","rune","skill")):
@@ -26,7 +32,10 @@ for lang in ("ru", "en"):
                 key = match.get("string","").strip().lower().replace("ё","е")
                 if not key or match.get("negate") or "\n" in key:
                     continue
-                mods.setdefault(key, [ref, (ids.get("explicit") or ids.get("skill") or [""])[0]])
+                entry = [ref, (ids.get("explicit") or ids.get("skill") or [""])[0]]
+                mods.setdefault(key, entry)
+                if index < len(tests) and tests[index] in ("ARMOUR", "WEAPON") and ids.get("explicit"):
+                    mods.setdefault(tests[index].lower() + "|" + key, entry)
 for key in list(mods):
     if mods[key][0] == "#% increased rarity of items found in map" and "мап" not in key and "карт" not in key and "map" not in key:
         mods[key] = ["#% increased rarity of items found","explicit.stat_3917489142"]
