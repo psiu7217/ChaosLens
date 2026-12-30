@@ -1,0 +1,95 @@
+<Window x:Class="ChaosLens.Card" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="ChaosLens" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+    Topmost="True" ShowInTaskbar="False" ShowActivated="False" Width="414" SizeToContent="Height"
+    FontFamily="Segoe UI" Foreground="#F1F4F4" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#22343D"/>
+      <Setter Property="Foreground" Value="#E2EEEF"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="12,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="Button">
+          <Border x:Name="Surface" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".77"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".57"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="Panel" CornerRadius="13" BorderBrush="#43535A" BorderThickness="1" Background="#FB10191F" ClipToBounds="True">
+    <StackPanel Margin="18,12,18,14">
+      <DockPanel>
+        <Button x:Name="Dismiss" DockPanel.Dock="Right" FontSize="17" Foreground="#A2B0B7" Background="Transparent" Width="23" Padding="0" Height="22" Content="×" Click="HideCard"/>
+        <Viewbox Width="19" Height="19" Margin="0,0,9,0">
+          <Canvas Width="110" Height="110">
+            <Path Fill="#78DFC2" Data="M60,0 L110,50 L60,100 L10,50 Z M60,18 L28,50 L60,82 L92,50 Z"/>
+            <Path Fill="#F4CA86" Data="M60,32 L78,50 L60,68 L42,50 Z M22,72 L35,85 L10,110 L-3,97 Z"/>
+          </Canvas>
+        </Viewbox>
+        <TextBlock FontWeight="Bold" FontSize="13" Text="ChaosLens" VerticalAlignment="Center"/>
+        <TextBlock Foreground="#99AFB7" FontSize="12" Text="Conquerors of Wraeclast" Margin="13,0,0,0" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Border Height="1" Background="#2A3941" Margin="0,11,0,13"/>
+      <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Foreground="#F7D59A" TextWrapping="Wrap"/>
+      <TextBlock x:Name="BaseText" Foreground="#ABC0C9" Margin="0,2,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Notice" Foreground="#FFCA77" Margin="0,9,0,0" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <ScrollViewer x:Name="RewardScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="476" Margin="0,7,0,0" Visibility="Collapsed">
+        <StackPanel x:Name="Rewards"/>
+      </ScrollViewer>
+      <Border x:Name="ExchangeBox" Background="#192930" CornerRadius="8" Padding="14,12,10,13" Margin="0,14,0,0" Visibility="Collapsed">
+        <StackPanel>
+          <TextBlock Text="ЗА 1 ШТ." Foreground="#A1B8C2" FontWeight="Bold" FontSize="11"/>
+          <UniformGrid x:Name="UnitRates" Rows="1" Margin="0,4,0,0"/>
+          <StackPanel x:Name="StackPanelRates">
+            <Border Height="1" Background="#344850" Margin="0,11,4,10"/>
+            <TextBlock x:Name="StackLabel" Foreground="#A1B8C2" FontWeight="Bold" FontSize="11"/>
+            <UniformGrid x:Name="StackRates" Rows="1" Margin="0,4,0,0"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border x:Name="PriceBox" Background="#192930" CornerRadius="8" Padding="14,11,14,12" Margin="0,14,0,0">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="ОЦЕНКА" FontSize="10" FontWeight="Bold" Foreground="#9BB4BF"/>
+              <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="42">
+                <TextBlock x:Name="Amount" FontSize="31" FontWeight="SemiBold" Foreground="#F2F9F9"/>
+              </Viewbox>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+              <TextBlock x:Name="SideLabel" FontSize="10" FontWeight="Bold" Foreground="#98B2BF" HorizontalAlignment="Right"/>
+              <TextBlock x:Name="Side" FontSize="19" Margin="0,5,0,0" FontWeight="SemiBold" Foreground="#7FE3C3" HorizontalAlignment="Right"/>
+            </StackPanel>
+          </Grid>
+          <TextBlock x:Name="Band" Margin="0,3,0,0" Foreground="#C3D1D8" TextWrapping="Wrap"/>
+          <Canvas x:Name="Chart" Height="23" Margin="0,9,0,1" ToolTip="Распределение цен аналогов в хаосах. Золотая отметка — оценка."/>
+        </StackPanel>
+      </Border>
+      <TextBlock x:Name="Summary" Foreground="#DBE6E9" Margin="0,12,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Extra" Foreground="#A3BAC4" Margin="0,3,0,0" TextWrapping="Wrap"/>
+      <UniformGrid x:Name="Chips" Columns="2" Margin="0,10,-6,0"/>
+      <Border x:Name="Warning" CornerRadius="6" Background="#362D21" Margin="0,8,0,0" Padding="11,8">
+        <TextBlock x:Name="Message" Foreground="#F6CD8C" TextWrapping="Wrap" LineHeight="18"/>
+      </Border>
+      <StackPanel x:Name="Controls" Orientation="Horizontal" Margin="0,14,0,0">
+        <Button x:Name="Browse" Background="#81DFC4" Foreground="#0D2424" Content="Trade  ↗" Click="OpenWide" ToolTip="Сравнить по основным свойствам"/>
+        <Button x:Name="Exact" Content="Та же база  ↗" Click="OpenStrict" Margin="7,0,0,0" ToolTip="Сравнить на той же базе с более близкими роллами"/>
+        <Button x:Name="More" Content="Аналоги" Click="Toggle" Margin="7,0,0,0"/>
+      </StackPanel>
+      <TextBlock x:Name="Examples" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,2" Foreground="#C0D4DD" LineHeight="19"/>
+      <DockPanel Margin="0,12,0,0">
+        <TextBlock DockPanel.Dock="Right" x:Name="KeyTip" Text="F3" FontSize="11" Foreground="#81DFC4"/>
+        <TextBlock x:Name="Stamp" FontSize="11" Foreground="#94AEBB" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+    </StackPanel>
+  </Border>
+</Window>

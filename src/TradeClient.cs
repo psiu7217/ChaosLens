@@ -1,0 +1,238 @@
+using System.Net;
+using System.Net.Http;
+
+namespace ChaosLens;
+
+// Manual item lookup using the search + fetch flow published by Exiled Exchange 2.
+// No account session, background searches, HTML scraping, or retry on refusal.
+public sealed record Listing(string Seller, double Amount, string Currency, DateTimeOffset Indexed, string Base, double[] Rolls);
+public sealed record SearchPage(string Id, int Total, string[] Ids, KeyStat[]? Broadened = null);
+public sealed class TradeUnavailable(string reason) : Exception(reason)
+{
+    public string SearchUrl { get; set; } = "";
+    public string Evidence { get; init; } = "";
+}
+
+public sealed class TradeClient
+{
+    const string Root = "https://www.pathofexile.com/api/trade2/";
+    readonly HttpClient http;
+    readonly SemaphoreSlim gate = new(1, 1);
+    readonly Dictionary<string, DateTimeOffset> resume = new();
+    readonly Dictionary<string, string> policy = new();
+    readonly Dictionary<string, Queue<DateTimeOffset>> history = new();
+    readonly Func<DateTimeOffset> clock;
+    public TradeClient(HttpMessageHandler? handler = null, Func<DateTimeOffset>? now = null)
+    {
+        clock = now ?? (() => DateTimeOffset.UtcNow);
+        http = new HttpClient(handler ?? new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            UseCookies = false,
+            AllowAutoRedirect = false
+        })
+        { MaxResponseContentBufferSize = 3_000_000, Timeout = TimeSpan.FromSeconds(7) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ChaosLens/1.4 (Windows; on-demand item comparison)");
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+    }
+    void WaitUntil(string bucket, double seconds)
+    {
+        var time = clock().AddSeconds(Math.Clamp(seconds, 0, 86400));
+        if (time > resume.GetValueOrDefault(bucket)) resume[bucket] = time;
+    }
+    public void Observe(string bucket, HttpResponseMessage response)
+    {
+        var headers = response.Headers;
+        string Read(string name) => headers.TryGetValues(name, out var values) ? string.Join(",", values) : "";
+        string group = Read("X-Rate-Limit-Policy");
+        if (group != "") policy[bucket] = "policy:" + group;
+        var retry = headers.RetryAfter;
+        double pause = retry?.Delta?.TotalSeconds ?? (retry?.Date - clock())?.TotalSeconds ?? 0;
+        if (pause > 0 || response.StatusCode == HttpStatusCode.TooManyRequests)
+            WaitUntil("all", pause > 0 ? pause + 1 : 60);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+            WaitUntil("all", 300);
+        foreach (var rule in Read("X-Rate-Limit-Rules").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var key = "X-Rate-Limit-" + rule;
+            var bounds = Read(key).Split(',');
+            var states = Read(key + "-State").Split(',');
+            for (int j = 0; j < Math.Min(bounds.Length, states.Length); j++)
+            {
+                var limit = bounds[j].Split(':').Select(Number).ToArray();
+                var status = states[j].Split(':').Select(Number).ToArray();
+                if (limit.Length != 3 || status.Length != 3 || limit[0] <= 0 || limit[1] <= 0) continue;
+                if (status[2] > 0) WaitUntil("all", status[2] + 1);
+                if (status[0] >= limit[0])
+                {
+                    // With no timestamps for other apps, use the whole period conservatively.
+                    double remaining = limit[1];
+                    if (history.TryGetValue(bucket, out var stamps))
+                    {
+                        var window = stamps.Where(d => (clock() - d).TotalSeconds < limit[1]).ToArray();
+                        if (window.Length >= limit[0]) remaining -= (clock() - window[0]).TotalSeconds;
+                    }
+                    WaitUntil(bucket, remaining + 1);
+                    if (group != "") WaitUntil("policy:" + group, remaining + 1);
+                }
+            }
+        }
+    }
+    void CheckLimit(string bucket)
+    {
+        var until = resume.GetValueOrDefault(bucket) > resume.GetValueOrDefault("all") ? resume[bucket] : resume.GetValueOrDefault("all");
+        if (policy.TryGetValue(bucket, out var group) && resume.GetValueOrDefault(group) > until) until = resume[group];
+        var now = clock();
+        if (until <= now) return;
+        int seconds = (int)Math.Ceiling((until - now).TotalSeconds);
+        if (seconds > 0) throw new TradeUnavailable($"Пауза Trade · {seconds} с");
+    }
+    async Task<JsonObject> Send(string bucket, HttpRequestMessage request, CancellationToken cancel)
+    {
+        using (request)
+        {
+            cancel.ThrowIfCancellationRequested();
+            CheckLimit(bucket);
+            if (!history.TryGetValue(bucket, out var h)) history[bucket] = h = new();
+            while (h.Count > 0 && clock() - h.Peek() > TimeSpan.FromHours(6)) h.Dequeue();
+            h.Enqueue(clock());
+            WaitUntil(bucket, bucket == "search" ? 2 : .5);
+            using var response = await http.SendAsync(request, cancel);
+            Observe(bucket, response);
+            int code = (int)response.StatusCode;
+            if (code == 429) CheckLimit(bucket);
+            if (!response.IsSuccessStatusCode)
+            {
+                if (code is >= 400 and < 500) WaitUntil(bucket, 30);
+                throw new TradeUnavailable(code switch
+                {
+                    401 or 403 => "Trade ограничил доступ",
+                    400 or 422 => "Trade отклонил фильтр",
+                    _ => "Trade · HTTP " + code
+                });
+            }
+            if (response.Content.Headers.ContentType?.MediaType != "application/json")
+            {
+                WaitUntil("all", 120);
+                throw new TradeUnavailable("Trade запросил проверку");
+            }
+            var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel)) as JsonObject;
+            if (json == null || json["error"] != null || json["result"] is not JsonArray)
+                throw new TradeUnavailable("Изменился формат Trade");
+            return json;
+        }
+    }
+    static bool Token(string? s) => s is { Length: > 0 and <= 4096 } && Regex.IsMatch(s, @"\A[a-zA-Z0-9_=-]+\z");
+    async Task<SearchPage> Search(JsonObject query, CancellationToken cancel)
+    {
+        var msg = new HttpRequestMessage(HttpMethod.Post, Root + "search/poe2/" + Uri.EscapeDataString(League))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { query, sort = new { price = "asc" } }), Encoding.UTF8, "application/json")
+        };
+        var json = await Send("search", msg, cancel);
+        string id = json["id"]?.ToString() ?? "";
+        if (!Token(id)) throw new TradeUnavailable("Нет номера поиска Trade");
+        var ids = json["result"]!.AsArray().Select(n => n?.ToString() ?? "").Where(s => s.Length <= 128 && Token(s)).Distinct().Take(10).ToArray();
+        return new SearchPage(id, (int)Feed.Read(json["total"]), ids);
+    }
+    public async Task<(SearchPage Page, List<Listing> Offers)> Lookup(Item item, KeyStat[] stats, JsonObject query, CancellationToken cancel)
+    {
+        if (!await gate.WaitAsync(0, cancel)) throw new TradeUnavailable("Идёт другой поиск");
+        try
+        {
+            CheckLimit("fetch");
+            var page = await Search(query, cancel);
+            // Only if there cannot be three distinct sellers. No repeat after a failed request.
+            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase)
+            {
+                var fewer = item.Kind == "unique" ? Array.Empty<KeyStat>() :
+                    stats.Length > 2 && !stats[^1].Exact ? stats[..^1] : stats;
+                var wide = Comparison.Query(item, fewer, live: true, relaxed: true);
+                var next = resume.GetValueOrDefault("search") - clock();
+                if (wide != null && !JsonNode.DeepEquals(wide, query) && next.TotalSeconds <= 2.1 &&
+                   resume.GetValueOrDefault("all") <= clock())
+                {
+                    if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
+                    page = (await Search(wide, cancel)) with { Broadened = fewer };
+                    stats = fewer;
+                }
+            }
+            var results = new List<Listing>();
+            if (page.Ids.Length == 0) return (page, results);
+            var msg = new HttpRequestMessage(HttpMethod.Get, Root + "fetch/" + string.Join(',', page.Ids) + "?query=" + Uri.EscapeDataString(page.Id) + "&realm=poe2");
+            var json = await Send("fetch", msg, cancel);
+            foreach (var row in json["result"]!.AsArray().OfType<JsonObject>())
+                if (page.Ids.Contains(row["id"]?.ToString()) && Parse(row, item, stats) is Listing listing) results.Add(listing);
+            return (page, results);
+        }
+        finally { gate.Release(); }
+    }
+
+    static double[] Rolls(JsonObject data, KeyStat[] stats, bool crafting)
+    {
+        if (stats.Length == 0) return [];
+        // Trade descriptions carry formatting links such as [Resistances|Cold Resistance].
+        var lines = new List<string>();
+        foreach (var key in new[] { "explicitMods", "implicitMods", "runeMods", "fracturedMods", "desecratedMods", "craftedMods", "enchantMods" })
+        {
+            if (crafting && key is "implicitMods" or "runeMods" or "enchantMods") continue;
+            if (data[key] is not JsonArray mods) continue;
+            foreach (var mod in mods)
+            {
+                var text = mod is JsonObject ? mod["description"]?.ToString() : mod?.ToString();
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                lines.Add(Regex.Replace(text, @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1"));
+            }
+        }
+        var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] + "\n--------\nItem Level: 80\n--------\n" + string.Join('\n', lines));
+        var extended = data["extended"] as JsonObject;
+        var properties = new Dictionary<string, double>();
+        if (data["properties"] is JsonArray props)
+        {
+            foreach (var prop in props.OfType<JsonObject>())
+            {
+                if (prop["values"] is not JsonArray { Count: > 0 } vals || vals[0] is not JsonArray { Count: > 0 } pair) continue;
+                string label = Clean(Regex.Replace(prop["name"]?.ToString() ?? "", @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1"));
+                string id = label switch
+                {
+                    "attacks per second" => "aps",
+                    "critical hit chance" or "critical strike chance" => "crit",
+                    "armour" => "ar",
+                    "evasion rating" => "ev",
+                    "energy shield" => "es",
+                    "block chance" => "block",
+                    "quality" => "quality",
+                    "spirit" => "spirit",
+                    _ => ""
+                };
+                if (id != "") properties[id] = Number(pair[0]?.ToString()?.TrimEnd('%') ?? "");
+            }
+        }
+        var values = new double[stats.Length];
+        for (int j = 0; j < stats.Length; j++)
+        {
+            var stat = stats[j];
+            if (stat.TradeId == "@ilvl") { values[j] = Feed.Read(data["ilvl"]); continue; }
+            values[j] = stat.TradeId.StartsWith('@') ? Feed.Read(extended?[stat.TradeId[1..]]) : Comparison.TradeValue(other, stat);
+            if (values[j] == 0 && stat.TradeId.StartsWith('@')) values[j] = properties.GetValueOrDefault(stat.TradeId[1..]);
+        }
+        return values;
+    }
+    public static Listing? Parse(JsonObject row, Item target, KeyStat[] stats)
+    {
+        if (row["gone"]?.GetValue<bool>() == true || row["item"] is not JsonObject data ||
+           row["listing"] is not JsonObject listing || listing["price"] is not JsonObject price) return null;
+        if (data["league"]?.ToString() != League || Clean(data["rarity"]?.ToString() ?? "") != target.Kind ||
+           (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
+        string baseType = data["baseType"]?.ToString() ?? "";
+        if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
+        if ((target.PremiumBase || target.CraftBase) && target.BaseEn != baseType) return null;
+        if (target.CraftBase && (Feed.Read(data["ilvl"]) < target.Level || (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured)) return null;
+        double amount = Feed.Read(price["amount"]);
+        string seller = listing["account"]?["name"]?.ToString() ?? "";
+        string currency = price["currency"]?.ToString() ?? "";
+        if (amount <= 0 || string.IsNullOrWhiteSpace(seller) || currency.Length == 0 || price["type"]?.ToString() is not ("~b/o" or "~price")) return null;
+        if (!DateTimeOffset.TryParse(listing["indexed"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var stamp)) return null;
+        return new(seller, amount, currency, stamp, baseType, Rolls(data, stats, target.CraftBase));
+    }
+}

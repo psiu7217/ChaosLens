@@ -1,0 +1,199 @@
+using System.Net;
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ChaosLens;
+
+internal static class TradeChecks
+{
+    sealed class Fake(Func<HttpRequestMessage, int, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public int Count;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            return Task.FromResult(respond(req, ++Count));
+        }
+    }
+    static HttpResponseMessage Reply(object data) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(data), Encoding.UTF8, "application/json")
+    };
+    public static async Task Run(Item ru, Item weapon, Feed rates, Action<bool, string> test)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var keys = Comparison.Select(ru, true);
+        var query = Comparison.Query(ru, keys, live: true)!;
+        test(keys.Length == 5 && keys[1].Roll == 172 && Comparison.Minimum(keys[1]) == 159 && keys.Last().Roll == 21, "live pseudo and fifth");
+        test(query["filters"]!["equipment_filters"]!["filters"]!["ar"]!["min"]!.ToString() == "205", "armour included");
+        test(Comparison.Query(weapon, Comparison.Select(weapon, true), live: true)!["filters"]!["equipment_filters"]!["filters"]!["pdps"]!["max"]!.ToString() == "767", "DPS ceiling");
+        Listing Ask(int n, double amount = 2.67, string currency = "chaos") => new($"seller{n}", amount, currency, now, "Ornate Greaves", []);
+        var set = Enumerable.Range(0, 10).Select(n => Ask(n)).ToArray();
+        Quote Estimate(IEnumerable<Listing> asks, Feed? feed = null) => LiveMarket.Estimate(ru, keys, asks, 20, feed ?? rates, now);
+        bool Reject(IEnumerable<Listing> asks, Feed? feed = null)
+        {
+            try { Estimate(asks, feed); return false; } catch (TradeUnavailable) { return true; }
+        }
+        test(Estimate(set).Quick == 2 && Estimate(set).Live, "quick on dense live band");
+        test(Estimate(set.Take(6)).Quick == null && Reject(set.Take(2)), "thin");
+        test(Reject([Ask(0), Ask(0), Ask(1)]), "duplicate sellers");
+        test(Reject([Ask(0), Ask(1), Ask(2) with { Indexed = now.AddDays(-8) }]), "stale");
+        test(Reject([Ask(0), Ask(1), Ask(2, 1, "unknown")]), "unknown currency");
+        test(Reject([Ask(0), Ask(1), Ask(2, 1, "divine")], rates with { Stamp = now.AddHours(-5) }), "stale currency");
+        test(Estimate([Ask(0, 1, "divine"), Ask(1, 400, "exalted"), Ask(2, 20)]).Value == 20, "normalize");
+        var bait = Estimate([Ask(30, .01), Ask(31, .02), .. set.Take(8)]);
+        test(bait.Quick == null && bait.Value == 2.67 && bait.Prices.Length == 8, "two low asks");
+        test(Estimate(set.Select(l => l with { Indexed = now.AddDays(-3) })).Quick == null, "aged market");
+        test(Estimate(set.Select((l, i) => i < 4 ? l : l with { Amount = 13 })).Quick == null, "wide market");
+        var ids = Enumerable.Range(0, 14).Select(n => "lot" + n).ToArray();
+        object Row(string id) => new
+        {
+            id,
+            item = new
+            {
+                league = Common.League,
+                rarity = "Rare",
+                baseType = "Ornate Greaves",
+                identified = true,
+                explicitMods = new[] { "+130 to maximum [Life]", "+21 to [Strength]", "30% increased Movement Speed" }
+            },
+            listing = new { price = new { type = "~b/o", amount = 2.67, currency = "chaos" }, account = new { name = "seller" + id }, indexed = now }
+        };
+        var row = JsonSerializer.SerializeToNode(Row("a"))!.AsObject();
+        test(TradeClient.Parse(row, ru, keys)!.Rolls[1] == 172, "parse trade modifiers");
+        row["gone"] = true;
+        test(TradeClient.Parse(row, ru, keys) == null, "gone");
+        row.Remove("gone"); row["item"]!["league"] = "Standard";
+        test(TradeClient.Parse(row, ru, keys) == null, "other league");
+        row["item"]!["league"] = Common.League; row["item"]!["corrupted"] = true;
+        test(TradeClient.Parse(row, ru, keys) == null, "corrupted");
+        var belt = Item.Parse("Rarity: Unique\nHeadhunter\nHeavy Belt\n--------");
+        row["item"] = new JsonObject { ["league"] = Common.League, ["name"] = "Different", ["baseType"] = "Heavy Belt", ["rarity"] = "Unique" };
+        test(TradeClient.Parse(row, belt, []) == null, "unique name");
+        row["item"]!["name"] = "Headhunter";
+        test(TradeClient.Parse(row, belt, []) != null, "matching unique");
+        var swordText = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "greatsword-ru.txt"));
+        var baseSword = Item.Parse(swordText);
+        test(baseSword.CraftBase && baseSword.Kind == "magic" && baseSword.Base == "Большой меч" && baseSword.BaseEn == "Greatsword", "magic RU suffix");
+        test(baseSword.Level == 0 && baseSword.Crit == 11.85 && baseSword.OpenAffix && baseSword.Affixes[0].Roll == 58, "required level distinct, implicit excluded");
+        var sword = Item.Parse(swordText.Replace("25% увеличение", "Уровень предмета: 82\n--------\n25% увеличение"));
+        var mods = Comparison.Select(sword, true);
+        var magicQuery = Comparison.Query(sword, mods, live: true)!;
+        var magicJSON = magicQuery.ToJsonString();
+        test(magicQuery["type"]!.ToString() == "Greatsword" && !magicJSON.Contains("небытия") && !magicJSON.Contains("pdps"), "base only, no suffix or DPS");
+        test(magicQuery["filters"]!["type_filters"]!["filters"]!["ilvl"]!["min"]!.ToString() == "82" && mods[1].Roll == 82, "item level filter");
+        test(magicJSON.Contains("pseudo.pseudo_number_of_empty_affix_mods") && mods[0].TradeId == "explicit.stat_2375316951" && !magicJSON.Contains("stat_548198834"), "open affix and local crit");
+        var advanced = Item.Parse(swordText.Replace("25% увеличение", "{ Собственное свойство }\n25% увеличение").Replace(" (implicit)", "").Replace("58%", "{ Суффикс (Уровень: 1) }\n58(56-66)%"));
+        test(advanced.OpenAffix && advanced.Affixes[0].Roll == 58 && advanced.Top.Contains(Crafting.Crit), "advanced RU modifiers");
+        var two = Item.Parse("Item Class: Two Hand Swords\nRarity: Magic\nStrong Greatsword of Unmaking\n--------\nItem Level: 78\n--------\n+25 to maximum Life\n58% increased Critical Hit Chance");
+        test(two.CraftBase && two.BaseEn == "Greatsword" && !two.OpenAffix && two.Affixes.Count == 2, "prefix and suffix EN");
+        test(!Comparison.Query(two, Comparison.Select(two, true), live: true)!.ToJsonString().Contains("empty_affix"), "no false free slots");
+        var white = Item.Parse("Item Class: Two Hand Swords\nRarity: Normal\nSuperior Greatsword\n--------\nItem Level: 84\nQuality: +25%");
+        test(white.CraftBase && Comparison.Query(white, Comparison.Select(white, true), live: true)!.ToJsonString().Contains("normal") && !white.OpenAffix, "white base distinct");
+        var bad = Item.Parse("Item Class: Two Hand Swords\nRarity: Magic\nUnknown Item\n--------\nItem Level: 80");
+        test(!bad.CraftBase && Comparison.Query(bad, []) == null, "no blind class search");
+        var hidden = Item.Parse(swordText + "\nНеопознано");
+        test(Comparison.Query(hidden, []) == null, "unidentified blocked");
+        var magicListing = JsonSerializer.SerializeToNode(Row("a"))!.AsObject();
+        magicListing["item"] = JsonSerializer.SerializeToNode(new
+        {
+            league = Common.League,
+            rarity = "Magic",
+            baseType = "Greatsword",
+            ilvl = 82,
+            explicitMods = new[] { new { description = "63% increased [Critical|Critical Hit] Chance" } },
+            implicitMods = new[] { new { description = "25% increased [Melee] [Strike] Range with this weapon" } }
+        });
+        test(TradeClient.Parse(magicListing, sword, mods)!.Rolls.SequenceEqual([63d, 82d]), "read actual trade rolls");
+        magicListing["item"]!["ilvl"] = 79;
+        test(TradeClient.Parse(magicListing, sword, mods) == null, "lower item level");
+        magicListing["item"]!["ilvl"] = 82; magicListing["item"]!["baseType"] = "Flamberge";
+        test(TradeClient.Parse(magicListing, sword, mods) == null, "wrong base");
+        magicListing["item"]!["baseType"] = "Greatsword";
+        var market = new Fake((r, n) => n == 1 ? Reply(new { id = "magic", result = ids.Take(10), total = 14 }) :
+            Reply(new
+            {
+                result = ids.Take(10).Select((id, j) =>
+                {
+                    var lot = magicListing.DeepClone();
+                    lot["id"] = id; lot["listing"]!["account"]!["name"] = id; lot["listing"]!["price"]!["amount"] = j < 4 ? 20 : 40;
+                    return lot;
+                })
+            }));
+        var priced = await Valuation.Check(sword, client: new(market), fixedRates: rates);
+        test(market.Count == 2 && priced.Live && priced.Trade.EndsWith("/magic") && priced.Value == 20 && priced.Quick == null, "magic live and no discount at price gap");
+        var only = new Fake((r, n) => n == 1 ? Reply(new { id = "one", result = new[] { "a" }, total = 1 }) : Reply(new { result = new[] { magicListing } }));
+        var single = await Valuation.Check(sword, client: new(only), fixedRates: rates);
+        test(only.Count == 2 && single.Live && single.Value == null && single.Details.Contains("2.67 c") && single.Trade.EndsWith("/one"), "one seller is evidence not a valuation");
+        var offlineBase = await Valuation.Check(sword, true, client: new(only), fixedRates: rates);
+        test(!offlineBase.Live && offlineBase.Value == null && offlineBase.Trade != "" && only.Count == 2 && !offlineBase.Source.Contains("ninja"), "no rare or currency fallback");
+        HttpResponseMessage Offers(HttpRequestMessage req, int n)
+        {
+            if (req.Method == HttpMethod.Post)
+            {
+                test(req.RequestUri!.AbsolutePath.EndsWith("/search/poe2/Conquerors%20of%20Wraeclast"), "league route");
+                var body = JsonNode.Parse(req.Content!.ReadAsStringAsync().Result)!;
+                test(body["sort"]!["price"]!.ToString() == "asc" && !body.ToString().Contains(ru.Name), "sort and privacy");
+                test(!req.Headers.Contains("Cookie") && req.Headers.Authorization == null, "no credentials");
+                return Reply(new { id = "test-id", result = ids, total = 14 });
+            }
+            test(req.Method == HttpMethod.Get && req.RequestUri!.PathAndQuery.EndsWith("lot9?query=test-id&realm=poe2"), "10 details maximum");
+            return Reply(new { result = ids.Select(Row).ToArray() });
+        }
+        var fake = new Fake(Offers);
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        var cache = new TradeCache(file);
+        try
+        {
+            var quote = await Valuation.Check(ru, client: new(fake), fixedRates: rates, cache: cache);
+            test(quote.Live && quote.Prices.Length == 10 && quote.Quick == 2 && quote.Trade.EndsWith("/test-id") && fake.Count == 2, "Trade before snapshot");
+            test(!File.ReadAllText(file).Contains("seller") && cache.Find(weapon, now.AddMinutes(2)) == null && cache.Find(ru, now.AddHours(13)) == null, "cache expiry and matching");
+            var offline = await Valuation.Check(ru, true, client: new(fake), fixedRates: rates, cache: cache);
+            test(!offline.Live && offline.Notice.StartsWith("ОФЛАЙН") && offline.Source.Contains("Кэш Trade") && fake.Count == 2, "offline cache");
+            var down = new Fake((_, _) => throw new HttpRequestException());
+            var backup = await Valuation.Check(ru, client: new(down), fixedRates: rates, cache: cache);
+            test(backup.Notice.StartsWith("РЕЗЕРВ") && !backup.Live && backup.Quick == null && backup.Value == 2.67 && down.Count == 1, "network fallback");
+            var newer = await Valuation.Check(ru, client: new(fake), fixedRates: rates, cache: cache);
+            test(newer.Live && fake.Count == 4, "cache never suppresses a live request");
+        }
+        finally { if (File.Exists(file)) File.Delete(file); }
+        var block = new Fake((_, _) => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(45)) } });
+        var client = new TradeClient(block, () => now);
+        for (int i = 0; i < 2; i++)
+        {
+            var q = await Valuation.Check(ru, client: client, fixedRates: rates);
+            test(!q.Live && q.Notice.Contains("Пауза Trade") && q.Source.Contains("StashSage") && q.Quick == null, "snapshot fallback");
+        }
+        test(block.Count == 1, "no retry on 429");
+        var sparse = new Fake((r, n) => n == 1 ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
+        var thin = await Valuation.Check(ru, client: new(sparse), fixedRates: rates);
+        test(!thin.Live && thin.Notice.Contains("Меньше 3") && thin.Reason.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
+        var limited = new Fake((_, _) => new(HttpStatusCode.Forbidden));
+        var limitedClient = new TradeClient(limited);
+        for (int i = 0; i < 2; i++) await Valuation.Check(ru, client: limitedClient, fixedRates: rates);
+        test(limited.Count == 1, "stop on access refusal");
+        var throttle = new Fake(Offers);
+        var capped = new TradeClient(throttle, () => now);
+        using var limit = new HttpResponseMessage();
+        limit.Headers.Add("X-Rate-Limit-Rules", "Ip");
+        limit.Headers.Add("X-Rate-Limit-Ip", "4:10:60,10:60:100");
+        limit.Headers.Add("X-Rate-Limit-Ip-State", "4:10:0,6:60:0");
+        capped.Observe("search", limit);
+        var paused = await Valuation.Check(ru, client: capped, fixedRates: rates);
+        test(paused.Notice.Contains("11 с") && throttle.Count == 0, "respect active policy");
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        try { await Valuation.Check(ru, cancel: cancel.Token, client: capped, fixedRates: rates); test(false, "cancel"); }
+        catch (OperationCanceledException) { test(throttle.Count == 0, "cancelled before request"); }
+        var relaxed = new Fake((r, n) =>
+        {
+            if (n != 1) return Offers(r, n);
+            now = now.AddSeconds(3);
+            return Reply(new { id = "empty", result = Array.Empty<string>(), total = 0 });
+        });
+        var wide = await Valuation.Check(ru, client: new(relaxed, () => now), fixedRates: rates);
+        test(wide.Live && wide.Relaxed && wide.Quick == null && wide.Keys.Length == 4 && relaxed.Count == 3, "one broader pass on sparse results");
+    }
+}

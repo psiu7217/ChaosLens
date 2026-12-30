@@ -1,0 +1,203 @@
+namespace ChaosLens;
+
+public record KeyStat(string Key, string Label, double Roll, double Rank, string TradeId, bool Exact = false)
+{
+    public double Min => Exact ? Roll : Roll < 15 ? Math.Floor(Roll * 9) / 10 : Math.Floor(Roll * .85);
+    public string Summary => Label.TrimEnd('%', ' ') + "  " + Num(Roll) + (Label.EndsWith('%') ? "%" : "");
+}
+
+public static class Comparison
+{
+    public const string Life = "# to maximum life", Speed = "#% increased movement speed", Chaos = "#% to chaos resistance",
+        Attack = "#% increased attack speed", Spirit = "# to spirit", Rarity = "#% increased rarity of items found";
+    public static KeyStat[] Select(Item it, bool live = false)
+    {
+        if (it.CraftBase) return Crafting.Keys(it);
+        var result = new List<KeyStat>();
+        void Add(string key, string label, double weight, string? trade = null, bool exact = false, double? raw = null)
+        {
+            double val = raw ?? it.V(key);
+            if (val <= 0 || weight <= 0) return;
+            result.Add(new(key, label, val, weight + (it.Top.Contains(key) ? 8 : 0), trade ?? it.Ids.GetValueOrDefault(key, ""), exact));
+        }
+        foreach (var (k, v) in it.Values)
+        {
+            if (k.Contains("to level of all")) Add(k, SkillName(k), 160 + v, null, true);
+            if (k.Contains("additional arrow") || k.Contains("additional projectile")) Add(k, "Доп. снаряды", 160, null, true);
+            if (k.StartsWith("adds # to #") && k.EndsWith("to attacks"))
+                Add(k, k.Contains("physical") ? "Физ. к атакам" : k.Contains("cold") ? "Холод к атакам" : k.Contains("fire") ? "Огонь к атакам" : "Молния к атакам",
+                    34 + Math.Min(44, v * (k.Contains("physical") ? 2 : 1)));
+        }
+        if (it.Weapon && it.Total > 0)
+        {
+            bool phys = it.Physical >= it.Total * .75;
+            Add(phys ? "dps_physical" : "dps_total", phys ? "Физ. DPS" : "Урон в сек.", 155, phys ? "@pdps" : "@dps", false, phys ? it.Physical : it.Total);
+            if (it.Crit >= 7) Add("crit_chance", "Крит. %", 63, "@crit");
+            if (it.Aps > 0 && it.V(Attack) > 0) Add("aps", "Атак/сек.", 58, "@aps", false, it.Aps);
+        }
+        else Add(Attack, "Скорость атаки %", 64 + it.V(Attack) * 1.6);
+        Add(Speed, "Скорость %", it.Category == "Boots" ? 150 : 80, null, true);
+        Add(Spirit, "Дух", 90 + it.V(Spirit) * .5, it.Category == "Sceptre" ? "@spirit" : null);
+        Add(Life, "Здоровье", 32 + Math.Min(67, it.V(Life) * .45), "pseudo.pseudo_total_life");
+        Add("ele", "Стихии ∑ %", 32 + Math.Min(70, it.Ele * .76), "pseudo.pseudo_total_elemental_resistance", false, it.Ele);
+        Add(Chaos, "Хаос %", 38 + it.V(Chaos) * 1.7, "pseudo.pseudo_total_chaos_resistance");
+        Add(Rarity, "Редкость %", 46 + it.V(Rarity) * 1.7);
+        Add("#% of armour also applies to elemental damage", "Броня к стихиям %", 76);
+        Add("#% increased cast speed", "Скорость чар %", 70);
+        Add("#% increased spell damage", "Урон чар %", 50 + it.V("#% increased spell damage") * .32);
+        Add("#% increased critical hit chance for spells", "Крит. чар %", 57);
+        Add("#% to critical damage bonus", "Крит. урон %", 69);
+        Add("#% increased critical damage bonus", "Крит. урон %", 67);
+        Add("#% increased maximum life", "Здоровье %", 87);
+        Add("#% increased maximum energy shield", "Энерг. щит %", 73);
+        Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
+        Add("# to maximum mana", "Мана", 22 + it.V("# to maximum mana") * .28, "pseudo.pseudo_total_mana");
+        foreach (string a in new[] { "strength", "dexterity", "intelligence", "all attributes" })
+        {
+            string key = "# to " + a;
+            Add(key, a switch { "strength" => "Сила", "dexterity" => "Ловкость", "intelligence" => "Интеллект", _ => "Все атрибуты" },
+                17 + it.V(key) * (a == "all attributes" ? 3 : 1.55), "pseudo.pseudo_total_" + a.Replace(' ', '_'));
+        }
+        double size = it.Category == "Body Armour" ? 2 : 1;
+        Add("ar_norm", "Броня", Math.Min(95, 18 + it.Armour / size * .075), "@ar", false, it.Armour);
+        Add("es_norm", "Энерг. щит", Math.Min(122, 35 + it.Shield / size * .32), "@es", false, it.Shield);
+        Add("ev_norm", "Уклонение", Math.Min(101, 18 + it.Evasion / size * .065), "@ev", false, it.Evasion);
+        Add("block_norm", "Блок %", 64, "@block");
+        if (it.V("extra_sockets") > 0) Add("extra_sockets", "Гнёзда", 104, "@rune_sockets", true, it.Sockets);
+        foreach (var (k, label) in it.Labels)
+        {
+            if (result.Any(s => s.Key == k) || k.Contains("resistance") || k.Contains("physical damage") && it.Weapon || k == Attack) continue;
+            if (it.Ids.ContainsKey(k) && (it.Category == "Jewel" || k.Contains("minion") || k.Contains("extra ")))
+                Add(k, Regex.Replace(label, @"[+\d.,%]+", "").Trim() is { Length: > 22 } t ? t[..21] + "…" : label, 45 + Math.Min(it.V(k) * .25, 18));
+        }
+        var sorted = result.OrderByDescending(s => s.Rank).ToArray();
+        if (live)
+        {
+            // A fifth, genuinely useful roll can identify a different market altogether.
+            // Smaller defence numbers are already part of the equipment filter.
+            var usable = sorted.Where(s => s.TradeId != "" && s.Roll > 0)
+                .Where(s => !it.Weapon || s.Key is not ("# to strength" or "# to dexterity" or "# to intelligence") || s.Roll >= 35)
+                .Select(s => s with { Roll = TradeValue(it, s), Label = s.Key is Life or "# to maximum mana" ? s.Label + " ∑" : s.Label }).ToArray();
+            if (it.Kind == "unique")
+                return usable.Where(s => s.Rank >= 58 && !s.TradeId.StartsWith('@')).Take(2).ToArray();
+            var main = usable.Take(3).ToList();
+            foreach (var s in usable.Skip(3))
+            {
+                if (main.Count >= 5) break;
+                bool attribute = s.Key is "# to strength" or "# to dexterity" or "# to intelligence";
+                if (s.Rank >= (main.Count == 3 ? 54 : 67) || attribute && s.Roll >= 20)
+                    main.Add(s);
+            }
+            return main.ToArray();
+        }
+        return sorted.Take(sorted.Length >= 4 && sorted[3].Rank >= 54 ? 4 : 3).ToArray();
+    }
+    // The trade site's pseudo filters include attribute bonuses.
+    public static double TradeValue(Item it, KeyStat stat)
+    {
+        double all = it.V("# to all attributes");
+        return stat.Key switch
+        {
+            Life => it.V(Life) + 2 * (it.V("# to strength") + all),
+            "# to maximum mana" => it.V("# to maximum mana") + 2 * (it.V("# to intelligence") + all),
+            "# to strength" or "# to dexterity" or "# to intelligence" => it.V(stat.Key) + all,
+            "ele" => it.Ele,
+            _ => stat.TradeId.StartsWith('@') ? stat.Roll : it.V(stat.Key)
+        };
+    }
+    static string SkillName(string k) => k switch
+    {
+        "# to level of all melee skills" => "Ур. ближнего боя",
+        "# to level of all attack skills" => "Ур. атак",
+        "# to level of all spell skills" => "Ур. чар",
+        "# to level of all minion skills" => "Ур. приспешников",
+        "# to level of all projectile skills" => "Ур. снарядов",
+        _ => "Ур. умений"
+    };
+    public static double Minimum(KeyStat s, bool relaxed = false) =>
+        s.Exact ? s.Roll : relaxed ? (s.Key.StartsWith("dps_") ? Math.Ceiling(s.Roll * .91) : s.Min) : s.Key switch
+        {
+            "dps_total" or "dps_physical" => Math.Ceiling(s.Roll * .96),
+            "aps" or "crit_chance" => Math.Floor(s.Roll * 94) / 100,
+            "# to strength" or "# to dexterity" or "# to intelligence" => Math.Ceiling(s.Roll * .85),
+            _ => Math.Ceiling(s.Roll * .92)
+        };
+    public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool live = false, bool relaxed = false)
+    {
+        string cat = it.Category switch
+        {
+            "Boots" => "armour.boots",
+            "Helmet" => "armour.helmet",
+            "Body Armour" => "armour.chest",
+            "Gloves" => "armour.gloves",
+            "Belt" => "accessory.belt",
+            "Ring" => "accessory.ring",
+            "Amulet" => "accessory.amulet",
+            "Quiver" => "armour.quiver",
+            "One Hand Sword" => "weapon.onesword",
+            "Two Hand Sword" => "weapon.twosword",
+            "One Hand Mace" => "weapon.onemace",
+            "Two Hand Mace" => "weapon.twomace",
+            "Focus" => "armour.focus",
+            "Targe" => "armour.targe",
+            "Buckler" => "armour.buckler",
+            "CrestShield" => "armour.crestshield",
+            "Shield" => "armour.towershield",
+            "Jewel" => "jewel",
+            "TrapTool" => "weapon.trap",
+            "Wand" or "Sceptre" or "Bow" or "Crossbow" or "Spear" or "Warstaff" or "Staff" or "Dagger" or "Talisman" => "weapon." + Clean(it.Category),
+            _ => ""
+        };
+        bool unique = it.Kind == "unique";
+        if (it.Unid || (it.Kind != "rare" && !unique && !it.CraftBase)) return null;
+        var q = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
+        if (unique && !Regex.IsMatch(it.English, @"[а-яА-Я]")) q["name"] = it.English;
+        if (unique && !q.ContainsKey("name")) return null;
+        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
+        if (it.CraftBase && !q.ContainsKey("type")) return null;
+        if (!q.ContainsKey("type") && !q.ContainsKey("name") && (cat == "" || unique)) return null;
+        var equipment = new Dictionary<string, object>();
+        var stats = new List<object>();
+        var types = new Dictionary<string, object> { { "rarity", new { option = it.Kind } } };
+        if (it.OpenAffix) stats.Add(new { id = "pseudo.pseudo_number_of_empty_affix_mods", value = new { min = 1 }, disabled = false });
+        if (!unique || live) foreach (var s in keys.Where(s => s.TradeId != "").Take(live || it.CraftBase ? 5 : strict ? 4 : 3))
+        {
+            double min = live ? Minimum(s, relaxed) : strict ? Math.Max(s.Min, Math.Floor(s.Roll * .94)) : s.Min;
+            if (live && strict && !s.Exact) min = Math.Max(min, Math.Floor(s.Roll * .96));
+            object range = new { min };
+            // Stronger weapons can cost many times more even on the first price page.
+            if (live && s.Key.StartsWith("dps_")) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
+            if (s.TradeId is "@ilvl" or "@quality") types[s.TradeId[1..]] = range;
+            else if (s.TradeId.StartsWith('@')) equipment[s.TradeId[1..]] = range;
+            else stats.Add(new { id = s.TradeId, value = range, disabled = false });
+        }
+        if (live && !unique && !it.CraftBase && cat.StartsWith("armour."))
+        {
+            foreach (var (id, roll) in new[] { ("ar", it.Armour), ("ev", it.Evasion), ("es", it.Shield) })
+                if (roll > 0) equipment.TryAdd(id, new { min = Math.Ceiling(roll * (relaxed ? .65 : .8)) });
+        }
+        var misc = new Dictionary<string, object> { { "corrupted", new { option = it.Corrupt ? "true" : "false" } }, { "identified", new { option = "true" } } };
+        if (it.CraftBase) misc["fractured_item"] = new { option = it.Fractured ? "true" : "false" };
+        if (!unique && cat != "" && !q.ContainsKey("type")) types["category"] = new { option = cat };
+        q["stats"] = JsonSerializer.SerializeToNode(new[] { new { type = "and", filters = stats } });
+        q["filters"] = JsonSerializer.SerializeToNode(new
+        {
+            type_filters = new { filters = types },
+            equipment_filters = new { filters = equipment },
+            trade_filters = new { filters = new { collapse = new { option = "true" } } },
+            misc_filters = new { filters = misc }
+        });
+        return q;
+    }
+    public static string? Trade(Item it, KeyStat[] keys, bool strict = false)
+    {
+        var q = Query(it, keys, strict);
+        return q == null ? null : Link(q);
+    }
+    public static string Link(JsonObject q)
+    {
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, CompressionLevel.SmallestSize, true)) gzip.Write(Encoding.UTF8.GetBytes(q.ToJsonString()));
+        return "https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(League) + "/" + Convert.ToBase64String(buffer.ToArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+}

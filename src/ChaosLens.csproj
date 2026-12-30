@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Version>1.4.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../data/lens.ico</ApplicationIcon>
+  </PropertyGroup>
+  <!-- Pin the two portable runtimes without overriding the separate Windows SDK reference. -->
+  <Target Name="PortableRuntimePatch" BeforeTargets="ProcessFrameworkReferences" Condition="'$(PortablePatch)' != ''">
+    <ItemGroup>
+      <FrameworkReference Update="Microsoft.NETCore.App;Microsoft.WindowsDesktop.App" RuntimeFrameworkVersion="$(PortablePatch)" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="../data/lexicon.gz" LogicalName="lexicon"/>
+    <EmbeddedResource Include="../data/exchange-map.json" LogicalName="exchange-map"/>
+    <Content Include="../data/market.zip" Link="market.zip" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

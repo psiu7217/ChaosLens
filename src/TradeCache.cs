@@ -1,0 +1,85 @@
+using System.Security.Cryptography;
+
+namespace ChaosLens;
+
+// A successful, full-strength search may serve as a short-lived offline fallback.
+// Fingerprints are local. Never store copied text, account names, or trade result ids.
+public sealed class TradeCache(string file)
+{
+    sealed record Entry(DateTimeOffset Stamp, double Value, double[] Prices);
+    readonly object gate = new();
+    static string Key(Item it)
+    {
+        var shape = new
+        {
+            League,
+            it.Kind,
+            it.Name,
+            it.BaseEn,
+            it.Category,
+            it.Level,
+            it.Quality,
+            it.Armour,
+            it.Shield,
+            it.Evasion,
+            it.Aps,
+            it.Crit,
+            it.Sockets,
+            it.Corrupt,
+            it.Fractured,
+            it.Special,
+            damage = it.Damage.OrderBy(x => x.Key),
+            mods = it.Values.OrderBy(x => x.Key),
+            unknown = it.Unknown,
+            tiers = it.Top.Order()
+        };
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(shape)));
+    }
+    Dictionary<string, Entry> Load(DateTimeOffset now)
+    {
+        if (!File.Exists(file) || new FileInfo(file).Length > 1_000_000) return new();
+        var rows = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(file));
+        return rows?.Where(x => x.Value is { Value: > 0, Prices.Length: >= 3 and <= 10 } e &&
+            e.Stamp <= now && now - e.Stamp < TimeSpan.FromHours(12) && e.Prices.All(p => p > 0))
+            .OrderByDescending(x => x.Value.Stamp).Take(200).ToDictionary() ?? new();
+    }
+    public void Store(Item it, Quote q, DateTimeOffset now)
+    {
+        if (!q.Live || q.Relaxed || q.Value is not > 0 || q.Prices.Length < 3) return;
+        lock (gate)
+        {
+            try
+            {
+                var rows = Load(now);
+                rows[Key(it)] = new(now, q.Value.Value, q.Prices);
+                Save(file, JsonSerializer.Serialize(rows.OrderByDescending(x => x.Value.Stamp).Take(200).ToDictionary()));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+    }
+    public Quote? Find(Item it, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            try
+            {
+                if (!Load(now).TryGetValue(Key(it), out var e)) return null;
+                var keys = Comparison.Select(it, true);
+                return new Quote
+                {
+                    Name = it.Name,
+                    Base = it.Base,
+                    Source = "Кэш Trade",
+                    Value = e.Value,
+                    Prices = e.Prices,
+                    Status = "Прошлая проверка   " + e.Stamp.ToLocalTime().ToString("dd.MM · HH:mm"),
+                    Details = "Продавцов в прошлом расчёте   " + e.Prices.Length,
+                    Reason = "Рынок мог измениться. Перед продажей проверь свежие лоты.",
+                    Trade = Comparison.Query(it, keys, live: true) is { } query ? Comparison.Link(query) : "",
+                    Foot = "Сохранённая оценка  ·  цены объявлений"
+                };
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        }
+    }
+}
