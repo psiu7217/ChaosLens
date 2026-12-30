@@ -165,6 +165,12 @@ internal static class OverlayChecks
                 card.Paint(sample);
                 Expand();
                 Save("listings");
+                sample.Source = "TRADE  ·  15:10:22";
+                card.Paint(sample.AsRecent());
+                Expand();
+                Save("cached-listings");
+                if (!card.BaseText.Text.Contains("Кэш TRADE  ·  15:10:22") || card.BaseText.ToolTip == null)
+                    throw new Exception("repeat must retain original search time");
                 Grid Row(int i) => (Grid)((Border)card.DetailRows.Children[i]).Child;
                 string Text(int r, int c) => (Row(r).Children[c] is Viewbox box ? (TextBlock)box.Child : (TextBlock)Row(r).Children[c]).Text;
                 if (card.DetailRows.Children.Count != 7 || Text(0,0) != "Цена" || Text(1,0) != "У вас" || Text(2,3) != "112" ||

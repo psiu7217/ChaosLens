@@ -70,7 +70,7 @@ internal sealed partial class Desktop : IDisposable
     int capturing;
     long deadline, nextCheck;
     int request;
-    CancellationTokenSource? activeLookup;
+    readonly PriceSession prices = new();
     Quote? last;
     string KeyName => "F" + options.Key;
     public Desktop()
@@ -223,16 +223,14 @@ internal sealed partial class Desktop : IDisposable
     void Cancel()
     {
         request++;
-        activeLookup?.Cancel();
+        prices.Cancel();
     }
     async void Read(bool copy, bool runes = false)
     {
         if (capturing != 0) return;
-        Cancel();
-        int mine = request;
-        using var cts = new CancellationTokenSource();
-        activeLookup = cts;
-        var token = cts.Token;
+        // Suppress older UI continuations immediately, but wait for the new
+        // tooltip before cancelling a search that we may be about to reuse.
+        int mine = ++request;
         capturing = mine;
         if (card.IsVisible) card.Hide();
         try
@@ -258,25 +256,29 @@ internal sealed partial class Desktop : IDisposable
             if (mine != request) return;
             // Read exactly one source: the new item text OR one panel image.
             using var frame = runes ? RuneReader.Capture(active) : null;
-            var i = runes ? null : Item.Parse(Clipboard.GetText(TextDataFormat.UnicodeText));
+            string? description = runes ? null : Clipboard.GetText(TextDataFormat.UnicodeText);
+            var i = description == null ? null : Item.Parse(description);
             capturing = 0;
             bool offline = options.Offline;
-            var calculation = Task.Run(() => frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache), token);
+            var calculation = prices.Start(offline ? null : description, token =>
+                frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache));
             if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request)
                 Show(runes ? new Quote { Name = "Рунотворчество", Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.Kind is "rare" or "unique" || i.CraftBase ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
             var q = await calculation;
             if (mine != request || copy && active != Windows.GetForegroundWindow()) return;
             last = q;
-            State(q.Rewards.Length > 0 ? "runes" : q.Live ? "trade" : q.Hourly ? "exchange" : q.Value != null ? "snapshot" : "manual");
+            State(q.Reused ? "trade-cache" : q.Rewards.Length > 0 ? "runes" : q.Live ? "trade" : q.Hourly ? "exchange" : q.Value != null ? "snapshot" : "manual");
             Show(q, copy);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || runes) { }
+        catch (OperationCanceledException) when (mine != request || runes) { }
         catch (Exception ex)
         {
+            if (mine != request) return;
+            prices.Cancel();
             State("no result");
-            if (mine == request) Show(new Quote { Name = "Нет оценки", Reason = ex is InvalidDataException ? ex.Message : runes ? "Не удалось прочитать список. Проверь оконный режим и язык распознавания Windows." : "Не удалось прочитать данные. Проверь буфер и базу." }, copy);
+            Show(new Quote { Name = "Нет оценки", Reason = ex is InvalidDataException ? ex.Message : runes ? "Не удалось прочитать список. Проверь оконный режим и язык распознавания Windows." : "Не удалось прочитать данные. Проверь буфер и базу." }, copy);
         }
-        finally { if (capturing == mine) capturing = 0; if (activeLookup == cts) activeLookup = null; }
+        finally { if (capturing == mine) capturing = 0; }
     }
     void Show(Quote q, bool fromGame)
     {

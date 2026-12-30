@@ -24,6 +24,18 @@ public class Quote
     public (string Period, Rate[] Rates)[] Hours = [];
     public int DetailCount => Lots.Length + Daily.Length + Hours.Length;
     public bool HasListings => Lots.FirstOrDefault()?.Age != null;
+    internal bool HasSearchEvidence;
+    internal bool Reused { get; private set; }
+    internal Quote AsRecent()
+    {
+        // The overlay only reads completed cards. Keep the original Trade timestamp
+        // and all listings, source links, chart data and pricing caveats intact.
+        var copy = (Quote)MemberwiseClone();
+        copy.Reused = true;
+        if (Live) copy.Source = "Кэш " + Source;
+        else copy.Notice = "Повтор  ·  " + Notice;
+        return copy;
+    }
     public bool Caution => Reason != "";
     public string Headline => Rates.Length > 0 ? string.Join("  ·  ", Rates.Select(r => Rate.Format(r.Amount) + " " + r.Label)) :
         Value is > 0 ? Price(Value.Value) : "Проверить вручную";
@@ -108,7 +120,11 @@ public static class Valuation
                 var stats = Comparison.Select(i, true);
                 if (Comparison.Query(i, stats, live: true) is { } main) q.Trade = Comparison.Link(main);
                 if (i.Kind == "rare" && Comparison.Query(i, stats, strict: true, live: true) is { } strict) q.Strict = Comparison.Link(strict);
-                if (missing is { SearchUrl.Length: > 0 }) q.Trade = missing.SearchUrl;
+                if (missing is { SearchUrl.Length: > 0 })
+                {
+                    q.Trade = missing.SearchUrl;
+                    q.HasSearchEvidence = true;
+                }
                 if (missing is { Evidence.Length: > 0 }) q.Reason = missing.Evidence;
                 if (q.Strict == q.Trade) q.Strict = "";
             }

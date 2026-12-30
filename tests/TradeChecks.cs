@@ -127,6 +127,14 @@ internal static class TradeChecks
         var only = new Fake((r, n) => n == 1 ? Reply(new { id = "one", result = new[] { "a" }, total = 1 }) : Reply(new { result = new[] { magicListing } }));
         var single = await Valuation.Check(sword, client: new(only), fixedRates: rates);
         test(only.Count == 2 && single.Live && single.Value == null && single.Details.Contains("2.67 c") && single.Trade.EndsWith("/one"), "one seller is evidence not a valuation");
+        var noMatch = new Fake((_, _) => Reply(new { id = "none", result = Array.Empty<string>(), total = 0 }));
+        var noMatchSession = new PriceSession();
+        Task<Quote> EmptySearch() => noMatchSession.Start("sword", token =>
+            Valuation.Check(sword, cancel: token, client: new(noMatch), fixedRates: rates));
+        var empty = await EmptySearch();
+        var stillEmpty = await EmptySearch();
+        test(noMatch.Count == 1 && stillEmpty.Reused && !stillEmpty.Live && empty.Value == null && stillEmpty.Value == null &&
+            stillEmpty.Trade.EndsWith("/none"), "empty search result can be reopened without contacting Trade");
         var morior = Item.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "morior-ru.txt")));
         var moriorListing = JsonSerializer.SerializeToNode(Row("a"))!.AsObject();
         moriorListing["item"] = JsonSerializer.SerializeToNode(new
@@ -171,7 +179,62 @@ internal static class TradeChecks
             var backup = await Valuation.Check(ru, client: new(down), fixedRates: rates, cache: cache);
             test(backup.Notice.StartsWith("РЕЗЕРВ") && !backup.Live && backup.Quick == null && backup.Value == 2.67 && down.Count == 1, "network fallback");
             var newer = await Valuation.Check(ru, client: new(fake), fixedRates: rates, cache: cache);
-            test(newer.Live && fake.Count == 4, "cache never suppresses a live request");
+            test(newer.Live && fake.Count == 4, "disk fallback alone never suppresses a live request");
+
+            var repeated = new Fake(Offers);
+            long tick = 0;
+            var session = new PriceSession(() => tick);
+            var boots = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "boots-ru.txt"));
+            Task<Quote> Check(string text) => session.Start(text, token =>
+                Valuation.Check(Item.Parse(text), cancel: token, client: new(repeated), fixedRates: rates, cache: cache));
+            var fresh = await Check(boots);
+            tick = 2_000;
+            var again = await Check(boots.Replace("\r", "").Trim());
+            test(!fresh.Reused && !fresh.Source.Contains("Кэш") && again.Reused && again.Source.EndsWith(fresh.Source) &&
+                again.Lots.Length == 5 && again.Trade == fresh.Trade && again.Quick == fresh.Quick &&
+                again.Prices.SequenceEqual(fresh.Prices) && repeated.Count == 2, "second F3 keeps full card without another search or fetch");
+            var changed = await Check(boots.Replace("+130(", "+131("));
+            test(!changed.Reused && repeated.Count == 4, "modified roll starts a new lookup");
+            var higher = await Check(boots.Replace("предмета: 80", "предмета: 81"));
+            test(!higher.Reused && repeated.Count == 6, "modified item level starts a new lookup");
+            tick = 59_999;
+            test((await Check(boots)).Reused && repeated.Count == 6, "A-B-A within the minute");
+            tick = 60_000;
+            test(!(await Check(boots)).Reused && repeated.Count == 8, "one minute from the result, never extended by cache hits");
+            var local = await session.Start(null, token => Valuation.Check(ru, true, token, new(repeated), rates, cache));
+            test(!local.Reused && !local.Live && local.Notice.StartsWith("ОФЛАЙН") && repeated.Count == 8, "offline cannot read online session");
+            var afterFailure = new PriceSession();
+            var noTrade = await afterFailure.Start(boots, token => Valuation.Check(ru, cancel: token, client: new(down), fixedRates: rates, cache: cache));
+            var recovered = await afterFailure.Start(boots, token => Valuation.Check(ru, cancel: token, client: new(repeated), fixedRates: rates, cache: cache));
+            test(!noTrade.Live && !recovered.Reused && recovered.Live && repeated.Count == 10, "network failure does not mask recovery");
+
+            var pending = new PriceSession();
+            using var slow = new SemaphoreSlim(0);
+            int calls = 0;
+            async Task<Quote> Delayed(CancellationToken token)
+            {
+                calls++;
+                await slow.WaitAsync(token);
+                return fresh;
+            }
+            var first = pending.Start(boots, Delayed);
+            var second = pending.Start(boots, Delayed);
+            slow.Release(2);
+            await Task.WhenAll(first, second);
+            test(first == second && calls == 1, "two presses while loading share the same task");
+            using var blocked = new SemaphoreSlim(0);
+            var cancelled = pending.Start("other", async token => { await blocked.WaitAsync(token); return changed; });
+            test((await pending.Start(boots, Delayed)).Reused, "cached item cancels a stale search for another one");
+            try { await cancelled; test(false, "previous lookup should cancel"); } catch (OperationCanceledException) { }
+            test(!(await pending.Start("other", _ => Task.FromResult(changed))).Reused, "cancelled lookups leave no entry");
+            var bounded = new PriceSession(() => tick);
+            for (int j = 0; j < 65; j++)
+            {
+                tick++;
+                await bounded.Start("item" + j, _ => Task.FromResult(fresh));
+            }
+            test((await bounded.Start("item1", _ => Task.FromResult(fresh))).Reused &&
+                !(await bounded.Start("item0", _ => Task.FromResult(fresh))).Reused, "only the oldest of 65 entries is evicted");
         }
         finally { if (File.Exists(file)) File.Delete(file); }
         var block = new Fake((_, _) => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(45)) } });
@@ -185,6 +248,10 @@ internal static class TradeChecks
         var sparse = new Fake((r, n) => n == 1 ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
         var thin = await Valuation.Check(ru, client: new(sparse), fixedRates: rates);
         test(!thin.Live && thin.Notice.Contains("Меньше 3") && thin.Reason.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
+        var partial = new PriceSession();
+        await partial.Start("thin", _ => Task.FromResult(thin));
+        var thinAgain = await partial.Start("thin", _ => throw new Exception("sparse query duplicated"));
+        test(thinAgain.Reused && !thinAgain.Live && thinAgain.Quick == null && thinAgain.Reason == thin.Reason, "sparse results keep fallback warnings");
         var limited = new Fake((_, _) => new(HttpStatusCode.Forbidden));
         var limitedClient = new TradeClient(limited);
         for (int i = 0; i < 2; i++) await Valuation.Check(ru, client: limitedClient, fixedRates: rates);

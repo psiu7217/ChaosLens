@@ -25,7 +25,8 @@ public partial class Card : Window
         current = q;
         Set(TitleText, q.Name);
         Set(BaseText, string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
-        BaseText.Foreground = Ink(q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
+        BaseText.Foreground = Ink(q.Reused ? "#EBC482" : q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
+        BaseText.ToolTip = q.Reused ? "Повторная оценка из памяти. Через минуту после проверки F3 снова запросит Trade." : null;
         Set(Notice, q.Notice);
         Visible(Rewards, q.Rewards.Length > 0);
         BodyScroll.ScrollToTop();

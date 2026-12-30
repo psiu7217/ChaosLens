@@ -14,9 +14,9 @@ public static class LiveMarket
         var ratesTask = fixedRates == null ? Feeds.Get("Currency") : Task.FromResult<Feed?>(fixedRates);
         var (page, offers) = await (client ?? Default).Lookup(target, stats, query, timeout.Token);
         cancel.ThrowIfCancellationRequested();
-        if (page.Ids.Length == 0) throw new TradeUnavailable("На Trade нет совпадений");
-        var rates = await ratesTask.WaitAsync(timeout.Token);
         var link = "https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(League) + "/" + page.Id;
+        if (page.Ids.Length == 0) throw new TradeUnavailable("На Trade нет совпадений") { SearchUrl = link };
+        var rates = await ratesTask.WaitAsync(timeout.Token);
         Quote q;
         try { q = Estimate(target, page.Broadened ?? stats, offers, page.Total, rates, DateTimeOffset.UtcNow, fixedRates == null ? Exchange.Latest : null); }
         catch (TradeUnavailable e) { e.SearchUrl = link; throw; }
