@@ -8,7 +8,7 @@ public static class Crafting
         "One Hand Mace" or "Two Hand Mace" or "Bow" or "Crossbow" or "Warstaff" or "Dagger" or
         "Spear" or "TrapTool" or "Talisman" or "Staff" or "Wand" or "Sceptre" or "Quiver" or
         "Boots" or "Gloves" or "Helmet" or "Body Armour" or "Shield" or "Targe" or "CrestShield" or
-        "Buckler" or "Focus" or "Ring" or "Belt" or "Amulet" or "Jewel";
+        "Buckler" or "Focus" or "Ring" or "Belt" or "Amulet" or "Jewel" or "Flask";
 
     public static string? FindBase(string title, string category, bool magic)
     {
@@ -64,6 +64,11 @@ public static class Crafting
             "# to intelligence" => "Интеллект",
             "# to dexterity" => "Ловкость",
             "#% increased cast speed" => "Скорость чар %",
+            "gains # charges per second" => "Зарядов/сек",
+            "#% increased charges gained" => "К зарядам %",
+            "#% increased amount recovered" => "Объём восст. %",
+            "#% increased recovery rate" => "Темп восст. %",
+            "#% of recovery applied instantly" => "Мгновенно %",
             _ when key.Contains("to level of all") => "Ур. умений",
             _ when key.StartsWith("adds # to #") => "Средний урон",
             _ => Regex.Replace(text, @"[+\d.,%]+", "").Trim()
@@ -75,17 +80,29 @@ public static class Crafting
     {
         var keys = item.Affixes.Take(2).ToList();
         if (item.Level > 0) keys.Add(new("item_level", "Ур. предмета", item.Level, 100, "@ilvl", true));
-        if (item.Quality > 20) keys.Add(new("quality", "Качество %", item.Quality, 100, "@quality", true));
+        if (item.Quality > 20 || item.Category == "Flask" && item.Quality > 0)
+            keys.Add(new("quality", "Качество %", item.Quality, 100, "@quality", true));
         if (item.V("extra_sockets") > 0) keys.Add(new("extra_sockets", "Гнёзда", item.Sockets, 100, "@rune_sockets", true));
         return keys.ToArray();
     }
-    public static string BaseLine(Item it) => it.Kind == "normal" ? "Обычная база" : it.Base;
-    public static string Caution(Item it)
+    public static string BaseLine(Item it) => it.Kind != "normal" ? it.Base :
+        it.Category == "Flask" ? "Обычный флакон" : "Обычная база";
+    internal static string Caution(Item it, KeyStat[] stats, Offer[] rows)
     {
         if (it.Kind == "magic" && it.Affixes.Count == 0) return "Только цена базы. Свойства не распознаны, проверь их отдельно.";
         if (it.Unknown.Count > 0 || it.Affixes.Count > 2) return "Часть свойств вне сравнения. Проверь свободные места под крафт.";
         if (it.Level == 0) return "Уровень предмета неизвестен. База высокого уровня может стоить заметно дороже.";
         if (it.Fractured || it.Special || it.Corrupt) return "Особая база. Сверь раскол, осквернение и пригодность для крафта.";
+        if (it.Category == "Flask" && it.Kind == "normal" && it.Quality > 0)
+        {
+            int quality = Array.FindIndex(stats, k => k.TradeId == "@quality");
+            if (quality >= 0)
+            {
+                int same = rows.Count(o => o.Row.Level == it.Level && o.Row.Rolls.ElementAtOrDefault(quality) == it.Quality);
+                return same == 0 ? "У всех аналогов выше уровень или качество. Цена может быть завышена." :
+                    $"С таким же уровнем и качеством в выборке — {same} из {rows.Length}. Сравни цены в «Лотах».";
+            }
+        }
         if (it.OpenAffix) return "Сравнение с базами, где свободно место под ещё одно свойство. Перед продажей сверь лоты.";
         return "Цена базы для крафта. Проверь уровень и свойства перед продажей.";
     }

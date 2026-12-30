@@ -93,7 +93,7 @@ public static partial class LiveMarket
         string reason =
             guidance != "" ? guidance :
             waystoneWarning != "" ? waystoneWarning :
-            it.CraftBase ? Crafting.Caution(it) :
+            it.CraftBase ? Crafting.Caution(it, stats, rows) :
             Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
             weaker > 0 ? $"Исключено лотов с несколькими более слабыми свойствами — {weaker}. Сверь оставшиеся предложения." :

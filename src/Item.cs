@@ -66,6 +66,7 @@ public class Item
         "кольца" or "rings" => "Ring",
         "амулеты" or "amulets" => "Amulet",
         "пояса" or "belts" => "Belt",
+        "флакон" or "флаконы" or "флаконы жизни" or "флаконы маны" or "flask" or "flasks" or "life flasks" or "mana flasks" => "Flask",
         "сапоги" or "boots" => "Boots",
         "перчатки" or "gloves" => "Gloves",
         "шлемы" or "helmets" => "Helmet",
@@ -134,7 +135,7 @@ public class Item
             if (l is "fractured item" or "расколотый предмет") { it.Fractured = true; continue; }
             if (l is "mirrored" or "отражено" or "освящено" or "sanctified" or "desecrated" || l.Contains("unrevealed") || l.Contains("нераскрыт")) it.Special = true;
             if (it.Category == "Shield" && l is "дарует умение: поднять щит" or "grants skill: raise shield") continue;
-            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace):\s*(?=уровень предмета:|item level:)", "");
+            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace|флакон|flask|life flask|mana flask):\s*(?=уровень предмета:|item level:)", "");
             var parts = l.Split(':', 2);
             if (parts.Length == 2)
             {
@@ -181,9 +182,14 @@ public class Item
             }
             if (it.CraftBase)
             {
+                // Flask recovery and current charges are tooltip properties. The
+                // Russian charge regeneration suffix also contains a colon.
+                if (it.Category == "Flask" && (l.StartsWith("щелкните пкм") ||
+                    Regex.IsMatch(l, @"^(?:восстанавливает .+ за |расходует \d+ из |recovers .+ over |consumes \d+ of |currently (?:has|holds) )"))) continue;
                 if (it.Kind == "normal" || implicitMod || l.Contains("(implicit)") || l.Contains("(rune)") ||
                    l.Contains("(enchant)") || l.Contains("(собственное)") || l.Contains("(руна)") ||
-                   parts.Length == 2 || l.StartsWith("требуется") || l.StartsWith("requires") ||
+                   (parts.Length == 2 && !(it.Category == "Flask" && parts[0] == "получает зарядов в секунду")) ||
+                   l.StartsWith("требуется") || l.StartsWith("requires") ||
                    l.StartsWith("дважды щелкните") || l.StartsWith("right click")) continue;
                 if (!inMods && !Numbers.IsMatch(l)) continue;
             }

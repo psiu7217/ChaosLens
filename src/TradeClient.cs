@@ -287,7 +287,8 @@ public sealed class TradeClient
                 if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if (byDamage && (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
+            if ((byDamage || stat.TradeId == "@quality") &&
+                (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
         return values;
     }

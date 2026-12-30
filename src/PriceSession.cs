@@ -8,6 +8,9 @@ internal sealed class PriceSession(Func<long>? clock = null)
 {
     const long LifetimeMs = 60_000;
     const int Capacity = 64;
+    // Refilling a flask changes the clipboard text without changing its market filters.
+    static readonly Regex ChargeCount = new(@"^(?:Содержит зарядов: *\d+|Currently (?:has|holds) \d+ Charges)\.? *$",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
     readonly Func<long> now = clock ?? (() => Environment.TickCount64);
     readonly Dictionary<string, (long Checked, Quote Card)> recent = new();
     CancellationTokenSource? active;
@@ -26,7 +29,7 @@ internal sealed class PriceSession(Func<long>? clock = null)
     public Task<Quote> Start(string? description, Func<CancellationToken, Task<Quote>> lookup, bool offline = false)
     {
         string? key = description == null ? null : Convert.ToHexString(SHA256.HashData(
-            Encoding.UTF8.GetBytes(description.Replace("\r", "").Trim())));
+            Encoding.UTF8.GetBytes(ChargeCount.Replace(description.Replace("\r", "").Trim(), ""))));
         // Keep the key for a later explicit refresh if the user goes back online.
         return Begin(key, lookup, bypassRecent: offline);
     }

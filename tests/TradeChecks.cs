@@ -21,8 +21,78 @@ internal static class TradeChecks
     {
         Content = new StringContent(JsonSerializer.Serialize(data), Encoding.UTF8, "application/json")
     };
+    static async Task CheckFlasks(Feed rates, Action<bool, string> test)
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "flask-ru.txt"));
+        var flask = Item.Parse(text);
+        var keys = Comparison.ForTrade(flask);
+        var query = Comparison.Query(flask, keys)!;
+        var filters = query["filters"]!["type_filters"]!["filters"]!;
+        test(flask.CraftBase && flask.Kind == "normal" && flask.BaseEn == "Ultimate Life Flask" &&
+            flask.Level == 79 && flask.Quality == 13 && flask.Unknown.Count == 0 && !Exchange.Handles(flask), "superior life flask RU");
+        test(query["type"]!.ToString() == flask.BaseEn && filters["rarity"]!["option"]!.ToString() == "normal" &&
+            filters["ilvl"]!["min"]!.ToString() == "79" && filters["quality"]!["min"]!.ToString() == "13" &&
+            keys.Length == 2 && query["stats"]![0]!["filters"]!.AsArray().Count == 0, "flask ignores required level, recovery and current charges");
+        var en = Item.Parse("Item Class: Life Flasks\nRarity: Normal\nSuperior Ultimate Life Flask\n--------\nFlask: Item Level: 79\nQuality: +13%\nRequires Level 60");
+        test(JsonNode.DeepEquals(query, Comparison.Query(en, Comparison.ForTrade(en))) &&
+            Item.Parse(text.Replace("Уровень предмета:", "Флакон: Уровень предмета:")).Level == 79, "flask EN and RU detailed levels");
+        var magic = Item.Parse(text.Replace("Обычный", "Волшебный").Replace("жизни высокого качества", "маны пополнения")
+            .Replace("Щёлкните", "Получает зарядов в секунду: 0,20\n--------\nЩёлкните"));
+        test(magic.OpenAffix && magic.BaseEn == "Ultimate Mana Flask" && magic.Affixes[0].Roll == .2 &&
+            Comparison.Query(magic, Comparison.ForTrade(magic))!.ToJsonString().Contains("explicit.stat_1873752457"),
+            "charge regeneration is an affix even with a colon");
+        var blue = Item.Parse("Item Class: Flasks\nRarity: Magic\nUltimate Mana Flask of Refilling\n--------\nItem Level: 79\nQuality: +13%\nRecovers 310 Mana over 3 Seconds\nConsumes 10 of 75 Charges on use\nCurrently has 0 Charges\n--------\nGains 0.20 Charges per Second\nRight click to drink.");
+        test(blue.OpenAffix && JsonNode.DeepEquals(Comparison.Query(blue, Comparison.ForTrade(blue)),
+            Comparison.Query(magic, Comparison.ForTrade(magic))), "flask recovery and current charges do not consume mod slots");
+        var plain = Item.Parse("Item Class: Flasks\nRarity: Normal\nUltimate Mana Flask\n--------\nItem Level: 78");
+        test(plain.CraftBase && Comparison.ForTrade(plain).Single().TradeId == "@ilvl" &&
+            !Item.Parse(text.Replace("Совершенный", "Несуществующий")).CraftBase, "plain flask uses known base only");
+        var unique = Item.Parse("Rarity: Unique\nMelting Maelstrom\nUltimate Mana Flask\n--------\nItem Level: 80");
+        test(!unique.CraftBase && Comparison.Query(unique, Comparison.ForTrade(unique))!["name"]!.ToString() == "Melting Maelstrom",
+            "unique flask retains named search");
+
+        JsonObject Lot(int id, int level, int quality, string basis = "Ultimate Life Flask") => JsonSerializer.SerializeToNode(new
+        {
+            id = $"lot{id}",
+            item = new
+            {
+                league = Common.League, rarity = "Normal", baseType = basis, ilvl = level,
+                properties = new[] { new { name = "[Quality]", values = new object[][] { [$"+{quality}%", 1] } } }
+            },
+            listing = new { price = new { type = "~b/o", amount = 1, currency = "chaos" },
+                account = new { name = $"seller{id}" }, indexed = DateTimeOffset.UtcNow }
+        })!.AsObject();
+        var missing = Lot(0, 79, 13);
+        missing["item"]!.AsObject().Remove("properties");
+        var differentRarity = Lot(0, 79, 13);
+        differentRarity["item"]!["rarity"] = "Magic";
+        test(TradeClient.Parse(differentRarity, flask, keys) == null, "normal and magic flask listings stay separate");
+        test(TradeClient.Parse(missing, flask, keys) == null && TradeClient.Parse(Lot(1, 79, 12), flask, keys) == null &&
+            TradeClient.Parse(Lot(2, 78, 20), flask, keys) == null && TradeClient.Parse(Lot(3, 79, 13, plain.BaseEn), flask, keys) == null,
+            "reject missing or lower quality, lower item level and mana flask");
+        var results = new[] { Lot(4, 79, 13), Lot(5, 80, 14), Lot(6, 79, 13), Lot(7, 79, 10) };
+        var market = new Fake((request, _) => request.Method == HttpMethod.Post
+            ? Reply(new { id = "flask", result = results.Select(r => r["id"]!.ToString()), total = 4 })
+            : Reply(new { result = results }));
+        var session = new PriceSession();
+        Task<Quote> Check(string input) => session.Start(input, token =>
+            Valuation.Check(Item.Parse(input), cancel: token, client: new(market), fixedRates: rates));
+        var q = await Check(text);
+        test(q.Live && q.Value == 1 && q.Lots.Length == 3 && q.Reason.Contains("2 из 3") && q.Trade.EndsWith("/flask") &&
+            q.Quick == null && market.Count == 2, "flask estimate counts exact matches only among priced lots");
+        test((await Check(text.Replace("зарядов: 0", "зарядов: 75"))).Reused && market.Count == 2, "refill preserves recent flask quote");
+        var higher = await Check(text.Replace("+13%", "+14%"));
+        test(!higher.Reused && higher.Live && higher.Value == null && higher.Lots.Length == 1 && market.Count == 4,
+            "changed quality requires new results, one seller cannot set the price");
+        var lower = await Check(text.Replace("+13%", "+12%"));
+        test(lower.Value == 1 && lower.Reason.Contains("завышена"), "warn when every comparable is stronger");
+        var offline = await Valuation.Check(flask, offline: true);
+        test(offline.Value == null && offline.Trade == Comparison.Link(query), "flask offline keeps exact search");
+    }
+
     public static async Task Run(Item ru, Item weapon, Feed rates, Action<bool, string> test)
     {
+        await CheckFlasks(rates, test);
         var now = DateTimeOffset.UtcNow;
         var keys = Comparison.ForTrade(ru);
         var query = Comparison.Query(ru, keys)!;
@@ -100,6 +170,9 @@ internal static class TradeChecks
         test(!Comparison.Query(two, Comparison.ForTrade(two))!.ToJsonString().Contains("empty_affix"), "no false free slots");
         var white = Item.Parse("Item Class: Two Hand Swords\nRarity: Normal\nSuperior Greatsword\n--------\nItem Level: 84\nQuality: +25%");
         test(white.CraftBase && Comparison.Query(white, Comparison.ForTrade(white))!.ToJsonString().Contains("normal") && !white.OpenAffix, "white base distinct");
+        var ordinary = Item.Parse("Rarity: Normal\nSuperior Greatsword\n--------\nItem Level: 84\nQuality: +13%");
+        test(Comparison.ForTrade(white).Any(k => k.TradeId == "@quality") && Comparison.ForTrade(ordinary).All(k => k.TradeId != "@quality"),
+            "lower quality threshold only for flasks");
         var bad = Item.Parse("Item Class: Two Hand Swords\nRarity: Magic\nUnknown Item\n--------\nItem Level: 80");
         test(!bad.CraftBase && Comparison.Query(bad, []) == null, "no blind class search");
         var hidden = Item.Parse(swordText + "\nНеопознано");
