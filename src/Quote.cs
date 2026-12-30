@@ -31,9 +31,22 @@ public class Quote
     public int DetailCount => Lots.Length + Daily.Length + Hours.Length;
     public bool HasListings => Lots.FirstOrDefault()?.Age != null;
     internal bool HasSearchEvidence;
+    internal Item? RefreshItem;
+    internal string? SessionKey;
+    internal bool CanRefresh => RefreshItem != null && (Reused ||
+        Estimate?.Source is PriceSource.SavedTrade or PriceSource.NameOnly or PriceSource.Model);
+    internal Quote RefreshFailed(string message)
+    {
+        var copy = (Quote)MemberwiseClone();
+        copy.Reused = true;
+        copy.Notice = "Цена не обновлена  ·  " + message.Replace("РЕЗЕРВ  ·  ", "");
+        if (Estimate != null) copy.Estimate = Estimate with { Confidence = null, Faster = null };
+        return copy;
+    }
     internal bool Reused { get; private set; }
     internal Quote AsRecent()
     {
+        if (Reused) return this;
         // The overlay only reads completed cards. Keep the original Trade timestamp
         // and all listings, source links, chart data and pricing caveats intact.
         var copy = (Quote)MemberwiseClone();

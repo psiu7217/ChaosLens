@@ -32,6 +32,14 @@ public static partial class LiveMarket
             int floor = rows.Select(Matches).OrderDescending().ElementAt(2);
             if (floor > 0) rows = rows.Where(o => Matches(o) >= floor).ToArray();
         }
+        int weaker = 0;
+        if (it.Kind == "rare" && !it.IsWaystone && !secondary && !relaxed && stats.Length >= 3 &&
+            !Comparison.ByDamage(stats) && !Comparison.OpenShield(it))
+        {
+            var closer = PreferCloseRolls(rows, stats, now);
+            weaker = rows.Length - closer.Length;
+            rows = closer;
+        }
         ComparableLot Lot(Offer o) => new(Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency),
             o.Row.Rolls.Select(v => v > 0 ? (double?)v : null).ToArray(), Age(o.Row.Indexed, now),
             o.Row.Level, o.Row.Base, o.Row.Advantage, o.Price);
@@ -39,7 +47,7 @@ public static partial class LiveMarket
             (o.Row.Level > 0 ? $" · ур. {o.Row.Level}" : "");
         var references = upgrades.Take(1).Concat(upgrades.OrderBy(o => o.Price)).Distinct().Take(3).ToArray();
         if (rows.Length < 3 && (rows.Length + upgrades.Length) > 0 &&
-            (it.CraftBase || it.IsWaystone || it.Kind == "unique" || Comparison.BaseMatters(it)))
+            (it.CraftBase || it.IsWaystone || it.Kind == "unique" || Comparison.BaseMatters(it) || Comparison.NeedsExactCache(it)))
         {
             string OfferText(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) +
                 (o.Row.Currency == "chaos" ? "" : "   ≈   " + Price(o.Price)) + "   ·   " + Age(o.Row.Indexed, now);
@@ -77,16 +85,18 @@ public static partial class LiveMarket
         }
         var evidence = new TradeEvidence(rows, stats, now);
         var sample = evidence.Sample;
-        double value = sample.AskingPrice(it.CraftBase);
+        var (value, guidance) = SaleReference(it, stats, rows, sample, now);
         double ex = rates.InChaos("exalted"), div = rates.InChaos("divine");
         bool extra = it.V("extra_sockets") > 0;
         bool expensive = div > 0 ? value >= div * .75 : value >= 10;
         string waystoneWarning = it.IsWaystone ? Waystones.Caution(it) : "";
         string reason =
+            guidance != "" ? guidance :
             waystoneWarning != "" ? waystoneWarning :
             it.CraftBase ? Crafting.Caution(it) :
             Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
+            weaker > 0 ? $"Исключено лотов с несколькими более слабыми свойствами — {weaker}. Сверь оставшиеся предложения." :
             secondary && rows.Count(o => Matches(o) > 0) < 3 ? "Мало совпадений по дополнительным свойствам. Проверь ближайшие лоты." :
             upgrades.Length > 0 ? "Предметы с дополнительными бонусами к урону или уровням вынесены отдельно в «Лоты»." :
             it.Corrupt || it.Fractured || it.Special ? "Есть особые свойства. Сверь базу, раскол и осквернение." :
@@ -101,8 +111,15 @@ public static partial class LiveMarket
             !it.IsWaystone && (it.Top.Count >= 3 || it.Level >= 82 && it.Labels.Count < 4) ? "Проверь редкие тиры и свободные места под крафт." :
             total >= 1500 ? "Слишком широкий рынок. Проверь ту же базу перед скидкой." :
             div <= 0 ? "Нет свежего курса божественной сферы. Сверь цену вручную." : "";
-        var confidence = evidence.Rate(relaxed, bait, reason != "");
+        var confidence = evidence.Rate(relaxed, bait, reason != "", guidance != "");
         string equivalent = div > 0 && value >= div * .75 ? Num(value / div) + " div" : ex > 0 ? Num(value / ex) + " ex" : "";
+        // Prefer a usable whole-unit ask to a fractional exalt when the same
+        // low-denomination offer occurs at least three times at our exact price.
+        if (value < ex && rows.Where(o => Math.Abs(o.Price - value) < value * 1e-8 &&
+                o.Row.Currency is "regal" or "alch" or "aug" or "transmute" &&
+                o.Row.Amount == Math.Truncate(o.Row.Amount))
+            .GroupBy(o => (o.Row.Amount, o.Row.Currency)).FirstOrDefault(g => g.Count() >= 3) is { } common)
+            equivalent = Num(common.Key.Amount) + " " + DisplayUnit(common.Key.Currency);
         var faster = confidence.Score >= Confidence.High && !relaxed && reason == ""
             ? Faster(sample, value, ex) : null;
         var estimate = new ItemEstimate(PriceSource.Trade, value, sample, equivalent, confidence, faster);
@@ -123,6 +140,57 @@ public static partial class LiveMarket
             Extra = sample.SamePrice ? "" : "Первые лоты    " + string.Join("   ·   ", rows.Take(4).Select(o => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency))),
             Foot = rates.Caption
         };
+    }
+
+    static Offer[] PreferCloseRolls(Offer[] rows, KeyStat[] stats, DateTimeOffset now)
+    {
+        // Trade's minimums are per property. A piece barely passing several
+        // minimums can belong to a cheaper tier even if each roll qualifies.
+        // Require independent, recent support before removing weaker rolls.
+        if (rows.Length < 5) return rows;
+        bool Close(Offer o) => now - o.Row.Indexed <= TimeSpan.FromHours(36) &&
+            stats.Select((stat, i) => o.Row.Rolls.ElementAtOrDefault(i) / stat.Roll).All(r => r is >= .95 and <= 1.25);
+        if (rows.Count(Close) < 3) return rows;
+        return rows.Where(o => stats.Select((stat, i) => o.Row.Rolls.ElementAtOrDefault(i) / stat.Roll)
+            .Count(r => r is > 0 and < .95) < 2).ToArray();
+    }
+
+    static (double, string) SaleReference(Item target, KeyStat[] keys, Offer[] rows, PriceSample sample, DateTimeOffset now)
+    {
+        double typical = sample.AskingPrice(target.CraftBase);
+        if (Comparison.ByDamage(keys))
+            return (typical, "Ориентир по той же базе, уровню и урону. Ценность отдельных свойств проверь вручную.");
+        if (Comparison.OpenShield(target))
+        {
+            // Avoid inventing a price between tiers when similar craftable shields
+            // are scarce. Choose an observed asking price near the median.
+            return (rows[(rows.Length - 1) / 2].Price, sample.Wide
+                ? "Два свободных места под крафт. Цены сильно расходятся, сверь лоты на той же базе."
+                : "Учтены два свободных места под крафт. Сверь цену на той же базе.");
+        }
+        if (!Comparison.ManaRing(target) || keys.Length < 4 || !keys.Any(k => k.Key == Comparison.Mana) ||
+            !keys.Any(k => k.Key == "# to intelligence") || target.Corrupt || target.Fractured || target.Special ||
+            target.Unknown.Count > 0 || target.Top.Count > 0 || target.V("extra_sockets") > 0) return (typical, "");
+
+        // A more valuable ring bounds a realistic asking price only if a second
+        // independent, recent seller corroborates it. Never follow one low ask.
+        bool Stronger(Offer offer)
+        {
+            if (offer.Row.Base != target.BaseEn || now - offer.Row.Indexed > TimeSpan.FromHours(36)) return false;
+            int better = 0;
+            for (int j = 0; j < keys.Length; j++)
+            {
+                double roll = offer.Row.Rolls.ElementAtOrDefault(j);
+                if (roll < keys[j].Roll) return false;
+                if (roll >= keys[j].Roll * 1.2) better++;
+            }
+            return better >= 2;
+        }
+        var rivals = rows.Where(o => o.Price < typical && Stronger(o)).ToArray();
+        for (int j = 1; j < rivals.Length; j++)
+            if (rivals[j].Price <= rivals[j - 1].Price * 1.5)
+                return (rivals[j - 1].Price, "Два продавца предлагают кольца с более высокими показателями. Ориентир по их ценам.");
+        return (typical, "");
     }
 
     static SaleAsk? Faster(PriceSample sample, double value, double ex)

@@ -179,6 +179,7 @@ public sealed class TradeClient
             // One or two exact variants are valuable evidence. A broad first
             // page can hide both behind cheaper rolls of the same unique.
             if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase && !item.IsWaystone &&
+                !Comparison.OpenShield(item) && !Comparison.ByDamage(stats) && !Comparison.ManaRing(item) &&
                 (page.Ids.Length == 0 || !Comparison.Variant(item)))
             {
                 var fewer = Comparison.Relax(item, stats);
@@ -226,7 +227,13 @@ public sealed class TradeClient
             }
         }
         var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] + "\n--------\nItem Level: 80\n--------\n" + string.Join('\n', lines));
-        if (Comparison.BaseMatters(target)) advantage = Comparison.Advantage(target, other);
+        bool byDamage = Comparison.ByDamage(stats);
+        if (Comparison.BaseMatters(target) || byDamage) advantage = Comparison.Advantage(target, other);
+        // A rare name changes with the client language. Match the entire set of
+        // explicit rolls, base and level before excluding a possible self-listing.
+        if (Comparison.OpenShield(target) && data["baseType"]?.ToString() == target.BaseEn &&
+            Feed.Read(data["ilvl"]) == target.Level && other.ExplicitLines == target.ExplicitLines &&
+            target.Explicit.All(p => other.Explicit.GetValueOrDefault(p.Key) == p.Value)) return null;
         var extended = data["extended"] as JsonObject;
         var properties = new Dictionary<string, double>();
         if (data["properties"] is JsonArray props)
@@ -261,10 +268,26 @@ public sealed class TradeClient
         for (int j = 0; j < stats.Length; j++)
         {
             var stat = stats[j];
+            if (stat.TradeId == Comparison.EmptyMods)
+            {
+                if (extended?["mods"]?["explicit"] is JsonArray { Count: > 0 } mods)
+                {
+                    if (6 - mods.Count < stat.Roll) return null;
+                    values[j] = 6 - mods.Count;
+                }
+                else if (Comparison.ShieldAffixes(other)) values[j] = 2;
+                continue;
+            }
             if (stat.TradeId == "@ilvl") { values[j] = Feed.Read(data["ilvl"]); continue; }
             if (stat.TradeId == "@rune_sockets" && data["sockets"] is JsonArray sockets) { values[j] = sockets.Count; continue; }
             values[j] = stat.TradeId.StartsWith('@') ? Feed.Read(extended?[stat.TradeId[1..]]) : Comparison.TradeValue(other, stat);
-            if (values[j] == 0 && stat.TradeId.StartsWith('@')) values[j] = properties.GetValueOrDefault(stat.TradeId[1..]);
+            if (values[j] == 0 && stat.TradeId.StartsWith('@'))
+            {
+                values[j] = properties.GetValueOrDefault(stat.TradeId[1..]);
+                if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
+                    values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
+            }
+            if (byDamage && (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
         return values;
     }
@@ -276,8 +299,9 @@ public sealed class TradeClient
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
-        if ((target.PremiumBase || target.CraftBase || target.IsWaystone || Comparison.BaseMatters(target)) && target.BaseEn != baseType) return null;
+        if ((target.PremiumBase || target.CraftBase || target.IsWaystone || Comparison.BaseMatters(target) || Comparison.ByDamage(stats)) && target.BaseEn != baseType) return null;
         int level = (int)Feed.Read(data["ilvl"]);
+        if (Comparison.ByDamage(stats) && level < target.Level) return null;
         if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;
         if (target.CraftBase && (Feed.Read(data["ilvl"]) < target.Level || (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured)) return null;
         double amount = Feed.Read(price["amount"]);

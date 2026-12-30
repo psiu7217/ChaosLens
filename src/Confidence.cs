@@ -16,7 +16,7 @@ internal sealed class TradeEvidence(Offer[] offers, KeyStat[] keys, DateTimeOffs
     internal PriceSample Sample { get; } = new(offers.Select(o => o.Price));
     internal int Fresh { get; } = offers.Count(o => now - o.Row.Indexed <= TimeSpan.FromHours(36));
 
-    internal Confidence Rate(bool relaxed, bool excluded, bool caution)
+    internal Confidence Rate(bool relaxed, bool excluded, bool caution, bool indicative = false)
     {
         int n = Sample.Count;
         // A missing roll is not proof of similarity. Presence-only map hazards
@@ -53,6 +53,11 @@ internal sealed class TradeEvidence(Offer[] offers, KeyStat[] keys, DateTimeOffs
         if (Sample.Outlying >= 2) Limit(69, "Несколько цен далеки от медианы.");
         if (excluded) Limit(59, "Исключены аномально дешёвые лоты.");
         if (relaxed) Limit(49, "Пришлось расширить поиск.");
+        if (indicative)
+        {
+            points *= .7;
+            Limit(59, "Ориентир по косвенным признакам. Сравни лоты перед продажей.");
+        }
         if (caution) Limit(69, "Есть предупреждение на карточке.");
         int score = Math.Clamp((int)Math.Floor(points), 1, cap);
         string hint = string.Join("\n", new[]

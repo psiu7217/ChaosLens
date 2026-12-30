@@ -7,7 +7,8 @@ public static partial class Comparison
     internal static bool PerSocket(string key) => key.EndsWith(" per socket filled");
     internal static bool Variant(Item it) => it.Kind == "unique" && (it.English == "Morior Invictus" || it.Explicit.Keys.Any(PerSocket));
     internal static bool BaseMatters(Item it) => it.Kind == "rare" && it.Caster;
-    internal static bool NeedsExactCache(Item it) => Variant(it) || BaseMatters(it) && it.V(Decay) > 0;
+    internal static bool NeedsExactCache(Item it) => Variant(it) || BaseMatters(it) && it.V(Decay) > 0 ||
+        OpenShield(it) || ManaRing(it) || it.Weapon && ByDamage(ForTrade(it));
     internal static bool BonusLevel(string key) => key.Contains("to level of all");
     internal static bool ExtraElement(string key) => key.StartsWith("gain #% of damage as extra ") && key.EndsWith(" damage");
 
@@ -15,6 +16,7 @@ public static partial class Comparison
     {
         if (it.IsWaystone) return it.Level;
         if (it.Kind != "rare" || it.Level <= 0 || it.Category == "Jewel") return 0;
+        if (OpenShield(it) && !strict) return Math.Max(1, it.Level - 2);
         // A small tolerance keeps nearby gear in the sample. Preserve high crafting bases.
         return strict || it.Fractured || it.Level >= 82 && it.Explicit.Count < 4
             ? it.Level : Math.Max(1, it.Level - 3);

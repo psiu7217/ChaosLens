@@ -9,6 +9,14 @@ public partial class Card : Window
 {
     Quote current = new();
     public Action? OnDismiss;
+    internal Action<Quote>? OnRefreshPrice;
+    void RequestPrice(object sender, RoutedEventArgs e)
+    {
+        if (!RefreshPrice.IsEnabled || !current.CanRefresh || OnRefreshPrice == null) return;
+        RefreshPrice.IsEnabled = false;
+        RefreshPrice.Content = "Обновляю…";
+        OnRefreshPrice(current);
+    }
     internal Action? OnResize;
     public Card()
     {
@@ -20,7 +28,7 @@ public partial class Card : Window
     static void Visible(UIElement b, bool visible) => b.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     static void Set(TextBlock b, string s) { b.Text = s; Visible(b, s.Length > 0); }
     static Brush Ink(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
-    public void Paint(Quote q, string key = "F3")
+    public void Paint(Quote q, string key = "F3", bool offline = false)
     {
         current = q;
         Set(TitleText, q.Name);
@@ -29,7 +37,18 @@ public partial class Card : Window
         TitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         if (TitleText.DesiredSize.Width > Width - 48)
             TitleText.FontSize = Math.Max(18, Math.Floor(21 * (Width - 48) / TitleText.DesiredSize.Width));
-        Set(BaseText, string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
+        Visible(CacheRow, q.CanRefresh);
+        CacheText.Text = q.Source != "" ? q.Source : "Кэш поиска Trade";
+        RefreshPrice.Content = "Обновить цену";
+        RefreshPrice.IsEnabled = q.CanRefresh && !offline;
+        RefreshPrice.ToolTip = offline ? "Для обновления выключи офлайн-режим в трее." :
+            "Заново запросить лоты Trade 2 для этого предмета. Буфер обмена не используется.";
+        Set(BaseText, q.CanRefresh ? q.Base : string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
+        if (!q.CanRefresh && q.Live && q.Base.Length > 0 && q.Source.Length > 0)
+        {
+            BaseText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (BaseText.DesiredSize.Width > Width - 48) BaseText.Text = q.Base + "\n" + q.Source;
+        }
         BaseText.Foreground = Ink(q.Reused ? "#EBC482" : q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
         BaseText.ToolTip = q.Reused ? "Повторная оценка из памяти. Через минуту после проверки F3 снова запросит Trade." : null;
         Set(Notice, q.Notice);
@@ -58,6 +77,7 @@ public partial class Card : Window
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
+            if (k.TradeId == "@ilvl" && Comparison.ByDamage(q.Keys)) continue;
             var stat = new DockPanel();
             var number = new TextBlock
             {
@@ -91,7 +111,7 @@ public partial class Card : Window
         Set(Stamp, q.Foot != "" ? q.Foot : "Локальный расчёт  ·  не связано с GGG");
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
-        Exact.Content = q.WiderLink ? "Шире  ↗" : q.Keys.Any(k => k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
+        Exact.Content = q.WiderLink ? "Шире  ↗" : Comparison.ByDamage(q.Keys) || q.Keys.Any(k => k.Combined || k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
         Exact.ToolTip = q.WiderLink ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
             q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
         Visible(Controls, q.Trade != "" || q.Strict != "" || q.DetailCount > 0);

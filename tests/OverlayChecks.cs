@@ -124,7 +124,7 @@ internal static class OverlayChecks
                 card.OnUpdate = () => installs++;
                 card.CheckButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (checks != 1 || installs != 0 || card.Pinned) throw new Exception("check must not install or pin");
-                var newer = new Version(1, 8, 0);
+                var newer = new Version(1, 9, 0);
                 card.SetUpdate(newer, -1, "Проверяю обновления на GitHub…", checking: true);
                 if (card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Visible ||
                     card.UpdateButton.Visibility != Visibility.Collapsed) throw new Exception("check in progress");
@@ -188,10 +188,18 @@ internal static class OverlayChecks
                 Expand();
                 Save("listings");
                 sample.Source = "TRADE  ·  15:10:22";
-                card.Paint(sample.AsRecent());
+                if (card.CacheRow.Visibility != Visibility.Collapsed) throw new Exception("fresh price has no refresh action");
+                sample.RefreshItem = new Item { Name = sample.Name };
+                var cached = sample.AsRecent();
+                int refreshes = 0;
+                card.OnRefreshPrice = q => { if (q != cached) throw new Exception("wrong item"); refreshes++; };
+                card.Paint(cached, offline: true);
+                card.RefreshPrice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (refreshes != 0 || card.RefreshPrice.IsEnabled) throw new Exception("no network in offline mode");
+                card.Paint(cached);
                 Expand();
                 Save("cached-listings");
-                if (!card.BaseText.Text.Contains("Кэш TRADE  ·  15:10:22") || card.BaseText.ToolTip == null)
+                if (!card.CacheText.Text.Contains("Кэш TRADE  ·  15:10:22") || card.CacheRow.Visibility != Visibility.Visible)
                     throw new Exception("repeat must retain original search time");
                 Grid Row(int i) => (Grid)((Border)card.DetailRows.Children[i]).Child;
                 string Text(int r, int c) => (Row(r).Children[c] is Viewbox box ? (TextBlock)box.Child : (TextBlock)Row(r).Children[c]).Text;
@@ -199,6 +207,12 @@ internal static class OverlayChecks
                     Text(3,2) != "80" || Text(6,5) != "33") throw new Exception("aligned lot cells");
                 Expand();
                 if (card.Examples.Visibility != Visibility.Collapsed) throw new Exception("collapse lots");
+                card.RefreshPrice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                card.RefreshPrice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (refreshes != 1 || card.RefreshPrice.IsEnabled || checks != 1 || installs != 1)
+                    throw new Exception("price refresh is single-click and separate from software updates");
+                card.Paint(cached.RefreshFailed("Пауза Trade · 10 с"));
+                if (!card.RefreshPrice.IsEnabled || !card.Notice.Text.Contains("10 с")) throw new Exception("failure permits retry");
                 sample.Keys = [new("a", "Мана", 141, 0, ""), new("b", "Разложение %", 32, 0, ""),
                     new("c", "Доп. огонь %", 23, 0, ""), new("d", "Интеллект", 27, 0, "") { Secondary = true },
                     new("e", "Мана за убийство", 43, 0, "") { Secondary = true }];

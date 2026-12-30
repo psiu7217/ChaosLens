@@ -82,6 +82,7 @@ internal sealed partial class Desktop : IDisposable
         Windows.NoActivate(handle);
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
         card.OnDismiss = Cancel;
+        card.OnRefreshPrice = RefreshPrice;
         card.OnMove = Move;
         card.OnResize = FitAtCurrentPosition;
         card.OnCheckUpdates = () => CheckUpdates(true);
@@ -116,7 +117,7 @@ internal sealed partial class Desktop : IDisposable
         menu.Items.Add("Shift+" + KeyName + (game && !runeRegistered ? "  ·  занята" : "  ·  сравнить рунотворческие награды")).Enabled = false;
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Последняя оценка", null, (_, _) => Recall());
-        menu.Items.Add("Пример карточки", null, (_, _) => Show(Card.Example(), false));
+        menu.Items.Add("Пример карточки", null, (_, _) => { Cancel(); Show(Card.Example(), false); });
         menu.Items.Add("Оценить предмет из буфера", null, (_, _) => Read(false));
         menu.Items.Add("Сбросить положение окна", null, (_, _) =>
         {
@@ -162,7 +163,12 @@ internal sealed partial class Desktop : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notify("Не удалось сохранить настройки."); }
         tray.Text = "ChaosLens  ·  " + KeyName;
     }
-    void Recall() => Show(last ?? new Quote { Name = "ChaosLens  ·  " + KeyName, Base = "Оценка предметов для PoE 2", Details = "Наведи мышь на предмет и нажми " + KeyName + ". Игра скопирует описание в буфер обмена.", Extra = "Shift+" + KeyName + " сравнивает награды в списке слева. Независимый проект, не связан с GGG." }, false);
+    void Recall()
+    {
+        Cancel();
+        var saved = last is { Live: true, RefreshItem: not null } ? last.AsRecent() : last;
+        Show(saved ?? new Quote { Name = "ChaosLens  ·  " + KeyName, Base = "Оценка предметов для PoE 2", Details = "Наведи мышь на предмет и нажми " + KeyName + ". Игра скопирует описание в буфер обмена.", Extra = "Shift+" + KeyName + " сравнивает награды в списке слева. Независимый проект, не связан с GGG." }, false);
+    }
     void Notify(string msg) => tray.ShowBalloonTip(4500, "ChaosLens", msg, Forms.ToolTipIcon.Info);
     async void Refresh(bool manual)
     {
@@ -260,8 +266,8 @@ internal sealed partial class Desktop : IDisposable
             var i = description == null ? null : Item.Parse(description);
             capturing = 0;
             bool offline = options.Offline;
-            var calculation = prices.Start(offline ? null : description, token =>
-                frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache));
+            var calculation = prices.Start(description, token =>
+                frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache), offline);
             if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request)
                 Show(runes ? new Quote { Name = "Рунотворчество", Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.CanSearchTrade ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
             var q = await calculation;
@@ -280,11 +286,28 @@ internal sealed partial class Desktop : IDisposable
         }
         finally { if (capturing == mine) capturing = 0; }
     }
+    async void RefreshPrice(Quote cached)
+    {
+        if (options.Offline || !cached.CanRefresh) return;
+        int mine = ++request;
+        deadline = Environment.TickCount64 + 14000;
+        Quote result;
+        try
+        {
+            result = await prices.Refresh(cached, (item, token) => Valuation.Check(item, cancel: token, cache: cache));
+        }
+        catch (OperationCanceledException) when (mine != request) { return; }
+        catch (Exception) { result = cached.RefreshFailed("Trade недоступен"); }
+        if (mine != request || !card.IsVisible || options.Offline) return;
+        last = result;
+        State(result.Reused ? "trade-cache" : result.Live ? "trade" : "snapshot");
+        Show(result, gameCard);
+    }
     void Show(Quote q, bool fromGame)
     {
         gameCard = fromGame;
         deadline = Environment.TickCount64 + 14000;
-        card.Paint(q, q.Rewards.Length > 0 ? "Shift+" + KeyName : KeyName);
+        card.Paint(q, q.Rewards.Length > 0 ? "Shift+" + KeyName : KeyName, options.Offline);
         if (!card.Dragging) PositionCard();
     }
     public void Dispose()

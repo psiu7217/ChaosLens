@@ -39,6 +39,7 @@ public static class Valuation
                 var price = await LiveMarket.Check(i, cancel, client, fixedRates);
                 cancel.ThrowIfCancellationRequested();
                 cache?.Store(i, price, DateTimeOffset.UtcNow);
+                price.RefreshItem = i;
                 return price;
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
@@ -51,6 +52,7 @@ public static class Valuation
         cancel.ThrowIfCancellationRequested();
         var saved = gear ? cache?.Find(i, DateTimeOffset.UtcNow) : null;
         var q = saved ?? await Snapshot(i, offline || gear);
+        if (gear) q.RefreshItem = i;
         if (offline || gear)
         {
             q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + fallback;

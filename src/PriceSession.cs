@@ -22,12 +22,27 @@ internal sealed class PriceSession(Func<long>? clock = null)
         activeKey = null;
     }
 
-    // Re-read the tooltip on every key press. Only keep its fingerprint, including
-    // rolls and unrecognised lines. A null input (OCR or offline) bypasses reuse.
-    public Task<Quote> Start(string? description, Func<CancellationToken, Task<Quote>> lookup)
+    // Keep a fingerprint and the parsed item, never the clipboard text.
+    public Task<Quote> Start(string? description, Func<CancellationToken, Task<Quote>> lookup, bool offline = false)
     {
         string? key = description == null ? null : Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(description.Replace("\r", "").Trim())));
+        // Keep the key for a later explicit refresh if the user goes back online.
+        return Begin(key, lookup, bypassRecent: offline);
+    }
+
+    public Task<Quote> Refresh(Quote card, Func<Item, CancellationToken, Task<Quote>> lookup)
+    {
+        if (!card.CanRefresh || card.RefreshItem is not { } item) throw new InvalidOperationException();
+        return Begin(card.SessionKey, async token =>
+        {
+            var result = await lookup(item, token);
+            return result.Live || result.HasSearchEvidence ? result : card.RefreshFailed(result.Notice);
+        }, bypassRecent: true);
+    }
+
+    Task<Quote> Begin(string? key, Func<CancellationToken, Task<Quote>> lookup, bool bypassRecent)
+    {
         if (key != null && key == activeKey && pending is { IsCompleted: false }) return pending;
 
         Cancel();
@@ -36,7 +51,7 @@ internal sealed class PriceSession(Func<long>? clock = null)
             long tick = now();
             foreach (var old in recent.Where(p => tick - p.Value.Checked >= LifetimeMs).Select(p => p.Key).ToArray())
                 recent.Remove(old);
-            if (recent.TryGetValue(key, out var saved)) return Task.FromResult(saved.Card.AsRecent());
+            if (!bypassRecent && recent.TryGetValue(key, out var saved)) return Task.FromResult(saved.Card.AsRecent());
         }
         activeKey = key;
         active = new CancellationTokenSource();
@@ -49,11 +64,12 @@ internal sealed class PriceSession(Func<long>? clock = null)
         {
             var quote = await Task.Run(() => lookup(source.Token), source.Token);
             source.Token.ThrowIfCancellationRequested();
+            quote.SessionKey = key;
             // A completed search with too few listings is still useful. A timeout,
             // site refusal or a local rate limit should not delay a later retry.
-            if (key != null && (quote.Live || quote.HasSearchEvidence))
+            if (key != null && !quote.Reused && (quote.Live || quote.HasSearchEvidence))
             {
-                if (recent.Count >= Capacity) recent.Remove(recent.MinBy(p => p.Value.Checked).Key);
+                if (recent.Count >= Capacity && !recent.ContainsKey(key)) recent.Remove(recent.MinBy(p => p.Value.Checked).Key);
                 recent[key] = (now(), quote);
             }
             return quote;

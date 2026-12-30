@@ -5,6 +5,9 @@ public record KeyStat(string Key, string Label, double Roll, double Rank, string
     public bool Secondary { get; init; }
     public bool PresenceOnly { get; init; }
     public string? Hint { get; init; }
+    internal double? SearchFloor { get; init; }
+    internal double? SearchCeiling { get; init; }
+    internal bool Combined { get; init; }
     public double Min => Exact ? Roll : Roll < 15 ? Math.Floor(Roll * 9) / 10 : Math.Floor(Roll * .85);
     public string Summary => PresenceOnly ? Label : Label.TrimEnd('%', ' ') + "  " + Num(Roll) + (Label.EndsWith('%') ? "%" : "");
 }
@@ -64,7 +67,7 @@ public static partial class Comparison
         Add("#% increased maximum life", "Здоровье %", 87);
         Add("#% increased maximum energy shield", "Энерг. щит %", 73);
         Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
-        if (it.Caster && it.Explicit.TryGetValue(Mana, out var rawMana))
+        if ((it.Caster || live && ManaRing(it)) && it.Explicit.TryGetValue(Mana, out var rawMana))
             Add(Mana, "Мана", 45 + rawMana * .28, it.Ids[Mana], false, rawMana);
         else Add(Mana, "Мана", 22 + it.V(Mana) * .28, "pseudo.pseudo_total_mana");
         foreach (string a in new[] { "strength", "dexterity", "intelligence", "all attributes" })
@@ -93,14 +96,18 @@ public static partial class Comparison
             // Smaller defence numbers are already part of the equipment filter.
             var usable = sorted.Where(s => s.TradeId != "" && s.Roll > 0)
                 .Where(s => !it.Weapon || s.Key is not ("# to strength" or "# to dexterity" or "# to intelligence") || s.Roll >= 35)
-                .Select(s => s with { Roll = TradeValue(it, s), Label = s.TradeId is "pseudo.pseudo_total_life" or "pseudo.pseudo_total_mana" ? s.Label + " ∑" : s.Label }).ToArray();
+                .Select(s => LiveStat(it, s)).Where(s => s.Roll > 0).ToArray();
             if (BaseMatters(it)) return CasterRolls(usable);
+            if (OpenShield(it)) return ShieldRolls(it, usable);
+            if (usable.Length == 1 && usable[0].Key.StartsWith("dps_") && CanCompareDamage(it))
+                return DamageRolls(it);
             var main = usable.Take(3).ToList();
             foreach (var s in usable.Skip(3))
             {
                 if (main.Count >= 5) break;
                 bool attribute = s.Key is "# to strength" or "# to dexterity" or "# to intelligence";
-                if (s.Rank >= (main.Count == 3 ? 54 : 67) || attribute && s.Roll >= 20)
+                if (s.Rank >= (main.Count == 3 ? 54 : 67) || attribute && s.Roll >= 20 ||
+                    ManaRing(it) && main.Count == 3 && s.Rank >= 48)
                     main.Add(s);
             }
             return main.ToArray();
@@ -110,7 +117,7 @@ public static partial class Comparison
     // The trade site's pseudo filters include attribute bonuses.
     public static double TradeValue(Item it, KeyStat stat)
     {
-        if (stat.TradeId.StartsWith("explicit.") && it.Explicit.TryGetValue(stat.Key, out var roll)) return roll;
+        if (stat.TradeId.StartsWith("explicit.") && !stat.Combined && it.Explicit.TryGetValue(stat.Key, out var roll)) return roll;
         double all = it.V("# to all attributes");
         return stat.Key switch
         {
@@ -131,14 +138,14 @@ public static partial class Comparison
         _ => "Ур. умений"
     };
     public static double Minimum(KeyStat s, bool relaxed = false) =>
-        s.Exact ? s.Roll : PerSocket(s.Key) ? Math.Max(1, Math.Floor(s.Roll * (relaxed ? .8 : .92))) :
+        s.SearchFloor ?? (s.Exact ? s.Roll : PerSocket(s.Key) ? Math.Max(1, Math.Floor(s.Roll * (relaxed ? .8 : .92))) :
         relaxed ? (s.Key.StartsWith("dps_") ? Math.Ceiling(s.Roll * .91) : s.Min) : s.Key switch
         {
             "dps_total" or "dps_physical" => Math.Ceiling(s.Roll * .96),
             "aps" or "crit_chance" => Math.Floor(s.Roll * 94) / 100,
             "# to strength" or "# to dexterity" or "# to intelligence" => Math.Ceiling(s.Roll * .85),
             _ => Math.Ceiling(s.Roll * .92)
-        };
+        });
     public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool relaxed = false)
     {
         if (it.IsWaystone) return Waystones.Query(it, keys);
@@ -173,7 +180,7 @@ public static partial class Comparison
         var q = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
         if (unique && !Regex.IsMatch(it.English, @"[а-яА-Я]")) q["name"] = it.English;
         if (unique && !q.ContainsKey("name")) return null;
-        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase || BaseMatters(it)) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
+        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase || BaseMatters(it) || ByDamage(keys)) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
         if (it.CraftBase && !q.ContainsKey("type")) return null;
         if (!q.ContainsKey("type") && !q.ContainsKey("name") && (cat == "" || unique)) return null;
         var equipment = new Dictionary<string, object>();
@@ -190,10 +197,11 @@ public static partial class Comparison
         foreach (var s in required)
         {
             double min = Minimum(s, relaxed);
-            if (strict && !s.Exact) min = Math.Max(min, Math.Floor(s.Roll * .96));
+            if (strict && !s.Exact && !s.Combined) min = Math.Max(min, Math.Floor(s.Roll * .96));
             object range = new { min };
             // Stronger weapons can cost many times more even on the first price page.
-            if (s.Key.StartsWith("dps_")) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
+            if (s.SearchCeiling is double max) range = new { min, max };
+            else if (s.Key.StartsWith("dps_") && !ByDamage(keys)) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
             if (s.TradeId is "@ilvl" or "@quality") types[s.TradeId[1..]] = range;
             else if (s.TradeId.StartsWith('@')) equipment[s.TradeId[1..]] = range;
             else stats.Add(new { id = s.TradeId, value = range, disabled = false });

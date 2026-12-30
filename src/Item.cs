@@ -29,6 +29,7 @@ public class Item
     public readonly Dictionary<string, double> Values = new();
     public readonly Dictionary<string, string> Ids = new(), Labels = new();
     public readonly Dictionary<string, double> Explicit = new();
+    internal int ExplicitLines;
     public KeyStat? Granted;
     public bool Caster => Category is "Wand" or "Staff" or "Sceptre";
     public readonly List<string> Unknown = new();
@@ -59,7 +60,7 @@ public class Item
     public bool Weapon => Category is "Bow" or "Crossbow" or "Warstaff" or "Dagger" or "Talisman" or "Spear" or "TrapTool" || Category.Contains("Hand ");
     static readonly Regex Numbers = new(@"\d+(?:[.,]\d+)?");
     static readonly Regex Ranges = new(@"\(\s*[+-]?\d+(?:[.,]\d+)?\s*[-–]\s*[+-]?\d+(?:[.,]\d+)?\s*\)");
-    static readonly Regex Tags = new(@"\s*\((?:augmented|implicit|enchant|rune|fractured|crafted|desecrated|mutated|scourge|corrupted|unveiled|enchant|suffix|prefix)\)", RegexOptions.IgnoreCase);
+    static readonly Regex Tags = new(@"\s*\((?:augmented|implicit|собственное|enchant|rune|руна|fractured|crafted|desecrated|mutated|scourge|corrupted|unveiled|suffix|prefix)\)", RegexOptions.IgnoreCase);
     static string CategoryFallback(string c) => Clean(c) switch
     {
         "кольца" or "rings" => "Ring",
@@ -132,7 +133,8 @@ public class Item
             if (l.StartsWith("unidentified") || l.StartsWith("неопознан") || l.StartsWith("не опознано")) { it.Unid = true; continue; }
             if (l is "fractured item" or "расколотый предмет") { it.Fractured = true; continue; }
             if (l is "mirrored" or "отражено" or "освящено" or "sanctified" or "desecrated" || l.Contains("unrevealed") || l.Contains("нераскрыт")) it.Special = true;
-            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre):\s*(?=уровень предмета:|item level:)", "");
+            if (it.Category == "Shield" && l is "дарует умение: поднять щит" or "grants skill: raise shield") continue;
+            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace):\s*(?=уровень предмета:|item level:)", "");
             var parts = l.Split(':', 2);
             if (parts.Length == 2)
             {
@@ -210,9 +212,12 @@ public class Item
                     it.Granted = new(key, matched[1] == "skill.mana_drain" ? "Вытягивание маны" : "Ур. умения базы", val, 100, matched[1], true);
                 continue;
             }
-            if (numbers.Length > 0 && !implicitMod && !socketMod && !l.Contains("(implicit)") && !l.Contains("(rune)") &&
+            if (!implicitMod && !socketMod && !l.Contains("(implicit)") && !l.Contains("(rune)") &&
                 !l.Contains("(enchant)") && !l.Contains("(руна)") && !l.Contains("(собственное)") && matched[1].StartsWith("explicit."))
-                it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;
+            {
+                it.ExplicitLines++;
+                if (numbers.Length > 0) it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;
+            }
             if (it.CraftBase)
             {
                 if (it.BaseEn == "Greatsword" && key == "#% increased melee strike range with this weapon") continue;

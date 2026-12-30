@@ -47,6 +47,13 @@ internal static class TradeChecks
         test(bait.Quick == null && bait.Value == 2.67 && bait.Prices.Length == 8, "two low asks");
         test(Estimate(set.Select(l => l with { Indexed = now.AddDays(-3) })).Quick == null, "aged market");
         test(Estimate(set.Select((l, i) => i < 4 ? l : l with { Amount = 13 })).Quick == null, "wide market");
+        var weaker = set.Take(5).Select(o => o with { Amount = 1.5, Rolls = keys.Select(k => Comparison.Minimum(k)).ToArray() }).ToArray();
+        var closer = Estimate([..weaker, ..set.Skip(5)]);
+        test(closer.Value == 2.67 && closer.Lots.Length == 5 && closer.Prices.Length == 5 && closer.Quick == null,
+            "several barely passing stats should not price down a better matched group");
+        test(Estimate([..weaker, ..set.Skip(8)]).Lots.Length == 7 &&
+            Estimate([..weaker, ..set.Skip(5).Select(o => o with { Indexed = now.AddDays(-3) })]).Lots.Length == 10,
+            "do not narrow on two or stale sellers alone");
         var ids = Enumerable.Range(0, 14).Select(n => "lot" + n).ToArray();
         object Row(string id) => new
         {
@@ -208,12 +215,56 @@ internal static class TradeChecks
             test((await Check(boots)).Reused && repeated.Count == 6, "A-B-A within the minute");
             tick = 60_000;
             test(!(await Check(boots)).Reused && repeated.Count == 8, "one minute from the result, never extended by cache hits");
-            var local = await session.Start(null, token => Valuation.Check(ru, true, token, new(repeated), rates, cache));
+            var local = await session.Start(boots, token => Valuation.Check(ru, true, token, new(repeated), rates, cache), offline: true);
             test(!local.Reused && !local.Live && local.Notice.StartsWith("ОФЛАЙН") && repeated.Count == 8, "offline cannot read online session");
+            test(local.SessionKey == again.SessionKey && local.CanRefresh && (await Check(boots)).Reused,
+                "offline preserves the item key without replacing the online minute cache");
             var afterFailure = new PriceSession();
             var noTrade = await afterFailure.Start(boots, token => Valuation.Check(ru, cancel: token, client: new(down), fixedRates: rates, cache: cache));
             var recovered = await afterFailure.Start(boots, token => Valuation.Check(ru, cancel: token, client: new(repeated), fixedRates: rates, cache: cache));
             test(!noTrade.Live && !recovered.Reused && recovered.Live && repeated.Count == 10, "network failure does not mask recovery");
+
+            var manual = new PriceSession(() => tick);
+            var disk = await manual.Start(boots, _ => Task.FromResult(backup));
+            test(disk.CanRefresh && !fresh.CanRefresh && again.CanRefresh, "refresh only cached trade cards");
+            var updated = new Fake((req, n) =>
+            {
+                if (req.Method == HttpMethod.Post) return Offers(req, n);
+                var offers = ids.Select(id => JsonSerializer.SerializeToNode(Row(id))!).ToArray();
+                foreach (var o in offers) o["listing"]!["price"]!["amount"] = 4;
+                return Reply(new { result = offers });
+            });
+            Task<Quote> Update(Item item, CancellationToken token) =>
+                Valuation.Check(item, cancel: token, client: new(updated), fixedRates: rates, cache: cache);
+            var reloaded = await manual.Refresh(disk, Update);
+            test(reloaded.Live && reloaded.Value == 4 && updated.Count == 2 && !reloaded.CanRefresh &&
+                cache.Find(ru, DateTimeOffset.UtcNow)?.Value == 4, "manual search replaces disk price");
+            var reused = await manual.Start(boots, _ => throw new Exception("extra lookup"));
+            test(reused.Reused && reused.Value == 4 && reused.Lots[0].Price == "4 c", "F3 reuses replacement");
+            var denied = new Fake((_, _) => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(45)) } });
+            var throttled = new TradeClient(denied, () => now);
+            Task<Quote> Limited(Item item, CancellationToken token) =>
+                Valuation.Check(item, cancel: token, client: throttled, fixedRates: rates, cache: cache);
+            tick += 55_000;
+            var failure = await manual.Refresh(reused, Limited);
+            var retry = await manual.Refresh(failure, Limited);
+            test(retry.CanRefresh && retry.Value == 4 && retry.Source == reused.Source && retry.Quick == null &&
+                retry.Notice.Contains("Пауза Trade") && denied.Count == 1, "manual refresh obeys server cooldown and preserves old card");
+            tick += 5_000;
+            test(!(await manual.Start(boots, _ => Task.FromResult(reloaded))).Reused, "failed refresh never extends TTL");
+            using var pendingRefresh = new SemaphoreSlim(0);
+            var stillLoading = manual.Refresh(reused, async (item, token) => { await pendingRefresh.WaitAsync(token); return reloaded; });
+            test(stillLoading == manual.Refresh(reused, Update) && stillLoading == manual.Start(boots, _ => throw new Exception()),
+                "simultaneous refresh and F3 share a lookup");
+            var different = await manual.Start("different", _ => Task.FromResult(changed));
+            try { await stillLoading; test(false, "stale price should cancel"); } catch (OperationCanceledException) { }
+            var refreshAgain = await manual.Refresh(reused, (item, token) =>
+            {
+                test(ReferenceEquals(item, reused.RefreshItem) && item.Name == ru.Name, "refresh bound to original item");
+                return Update(item, token);
+            });
+            test(!refreshAgain.Reused && updated.Count == 4 && (await manual.Start("different", _ => throw new Exception())).Reused,
+                "manual search bypasses only its own entry");
 
             var pending = new PriceSession();
             using var slow = new SemaphoreSlim(0);
