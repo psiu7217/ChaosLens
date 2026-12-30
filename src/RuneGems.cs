@@ -11,30 +11,36 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
     const int Batch = 6;
     internal static Item Target(RuneChoice c) => new()
     {
-        Kind = "gem", Name = c.Skill, BaseEn = c.Skill, Category = "Active Skill Gem", Level = c.Level
+        Kind = "gem", Name = c.Skill, BaseEn = c.Skill,
+        Category = c.Support ? "Support Skill Gem" : "Active Skill Gem", Level = c.Level
     };
 
-    internal static JsonObject Query(Item gem) => new()
+    internal static JsonObject Query(Item gem)
+    {
+        var misc = new JsonObject { ["corrupted"] = new JsonObject { ["option"] = "false" } };
+        // Zero means the recipe did not specify a level. It is not a level on Trade.
+        if (gem.Level > 0) misc["gem_level"] = new JsonObject { ["min"] = gem.Level, ["max"] = gem.Level };
+        return Query(gem.BaseEn, misc);
+    }
+
+    static JsonObject Query(string type, JsonObject misc) => new()
     {
         ["status"] = new JsonObject { ["option"] = "securable" },
-        ["type"] = gem.BaseEn,
+        ["type"] = type,
         ["filters"] = new JsonObject
         {
             ["type_filters"] = new JsonObject { ["filters"] = new JsonObject
                 { ["quality"] = new JsonObject { ["max"] = 0 } } },
             ["trade_filters"] = new JsonObject { ["filters"] = new JsonObject
                 { ["collapse"] = new JsonObject { ["option"] = "true" } } },
-            ["misc_filters"] = new JsonObject { ["filters"] = new JsonObject
-            {
-                ["corrupted"] = new JsonObject { ["option"] = "false" },
-                ["gem_level"] = new JsonObject { ["min"] = gem.Level, ["max"] = gem.Level }
-            } }
+            ["misc_filters"] = new JsonObject { ["filters"] = misc }
         }
     };
 
     internal static bool Matches(Item gem, JsonObject data)
     {
-        if (data["baseType"]?.ToString() != gem.BaseEn || data["sockets"] is JsonArray { Count: > 2 } ||
+        if (!string.Equals(data["baseType"]?.ToString(), gem.BaseEn, StringComparison.OrdinalIgnoreCase) ||
+            data["sockets"] is JsonArray { Count: > 2 } ||
             data["properties"] is not JsonArray props) return false;
         bool found = false;
         foreach (var prop in props.OfType<JsonObject>())
@@ -46,10 +52,11 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
             var digits = Regex.Match(pair[0]?.ToString() ?? "", @"^\s*\+?(\d+)\b");
             if (!int.TryParse(digits.Groups[1].Value, out int value)) return false;
             if (name == "Quality") { if (value != 0) return false; }
-            else if (value != gem.Level) return false;
+            else if (value is < 1 or > 20 || gem.Level > 0 && value != gem.Level) return false;
             else found = true;
         }
-        return found;
+        // Support gems have a category and can legitimately lack a Level property.
+        return found || gem.Category == "Support Skill Gem" && gem.Level == 0;
     }
 
     internal async Task<string> Fill(RewardRow[] rows, ExchangeBook? book, bool offline,
@@ -67,6 +74,7 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
                     Unit = unit, Volume = sellers, Indirect = true, GemCached = saved,
                     Display = RewardPrices.Format(unit * r.Choice.Count, book),
                     Note = (saved ? "Кэш Trade 2" : "Trade 2") + $"  ·  {time.ToLocalTime():HH:mm}  ·  продавцов {sellers}\n" +
+                        (r.Choice.Level == 0 && !r.Choice.Support ? "Уровень не указан. Сравнение по названию без фильтра уровня.\n" : "") +
                         "Выкуп без качества и осквернения. Продажа не подтверждена."
                 };
             }

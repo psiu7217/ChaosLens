@@ -35,7 +35,7 @@ if (args.Length == 2 && args[0] == "--runes")
         long first = clock.ElapsedMilliseconds;
         var again = await RuneReader.Read(sample, CancellationToken.None);
         if (!again.SequenceEqual(lines)) throw new Exception("inconsistent OCR replay");
-        int exactCount = lines.Count(l => Runeshapes.Parse(l.Text) is { Tag.Length: > 0, Count: > 0, Uncertain: false });
+        int exactCount = lines.Count(l => Runeshapes.Parse(l.Text)?.Recognized == true);
         Console.WriteLine($"Height {h}  Labels {lines.Count}, exact {exactCount}, {first} ms, repeat {clock.ElapsedMilliseconds - first} ms");
         foreach (var line in lines) Console.WriteLine($"  y={line.Band.Top} {line.Text}: {Runeshapes.Parse(line.Text)?.Tag}");
     }

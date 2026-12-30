@@ -8,7 +8,6 @@ internal static class RunePages
     {
         if (previous.Length < 2 || page.Length < 2) return page;
 
-        static bool Known(RuneChoice c) => !c.Uncertain && c.Tag != "" && c.Count > 0;
         static bool Same(RuneChoice a, RuneChoice b) => a.Tag == b.Tag && a.Count == b.Count;
         var matches = new List<(int Offset, int Score)>();
         for (int offset = 2 - page.Length; offset < previous.Length - 1; offset++)
@@ -21,7 +20,7 @@ internal static class RunePages
                 if (i < 0 || i >= previous.Length) continue;
                 var a = previous[i];
                 var b = page[j];
-                if (!Known(a) || !Known(b)) { consecutive = 0; continue; }
+                if (!a.Recognized || !b.Recognized) { consecutive = 0; continue; }
                 if (!Same(a, b)) { conflict = true; break; }
                 score++;
                 if (++consecutive >= 2 && !Same(page[j - 1], b)) pair = true;

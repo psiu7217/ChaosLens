@@ -65,6 +65,22 @@ internal static class RuneChecks
             Runeshapes.Parse("Уровень умения 20: неизвестный камень") is { Uncertain: true, Tag: "" }, "never guess a skill or level");
         RuneChoice[] Frame(params RuneChoice[] rows) =>
             rows.Select((c, i) => c with { Band = new Rectangle(0, 100 + i * 50, 520, 40) }).ToArray();
+        var next = Frame(new[] { "Уровень умения 20: Взрывное преображение", "Уровень умения 20: Осколки анимы",
+            "Руна памяти Сакаваля (1)", "Руна неба Сакаваля (1)", "Руна эрозии Сакаваля (1)", "Груда веризия",
+            "Умение: Дождь клинков", "Поддержка: Рунное насыщение", "Поддержка: Рунное извлечение", "Поддержка: Кулак Калгуура" }
+            .Select(Runeshapes.ReadChoice).ToArray());
+        var merged = RunePages.Merge(Frame([..gems, next[2]]), next);
+        test(merged.Length == 14 && merged.All(c => c.Recognized) && merged.Skip(4).SequenceEqual(next) &&
+            merged[0].Tag != merged[10].Tag && RunePages.Merge(merged, next).SequenceEqual(merged), "7 + 10 rewards with 3 overlapping lines");
+        test(merged[9] is { Pile: true, Count: 0, Tag: "verisium" } && merged[10] is { Level: 0, Count: 1, Skill: "Rain of Blades", Support: false } &&
+            merged.Skip(11).All(c => c.Support && c.Count == 1) && merged.Skip(11).Select(c => c.Skill)
+                .SequenceEqual(new[] { "Runic Infusion", "Runic Extraction", "Fist Of Kalguur" }), "typed rewards without quantity or level");
+        test(Runeshapes.ReadChoice("Verisium Pile").Pile && Runeshapes.ReadChoice("Skill: Rain of Blades").Tag == next[6].Tag &&
+            Runeshapes.ReadChoice("Support: Runic Infusion").Tag == next[7].Tag, "English equivalents");
+        test(Runeshapes.ReadChoice("Умение: Рунное извлечение").Tag == "" && Runeshapes.ReadChoice("Поддержка: Дождь клинков").Tag == "" &&
+            Runeshapes.ReadChoice("Новая награда") is { Uncertain: true, Name: "Новая награда", Tag: "" }, "unmatched text stays visible without a trade id");
+        test(RunePages.Merge(Frame(heart, next[5], next[6]), Frame(next[5], next[6], greater)).Length == 4 &&
+            Runeshapes.Consensus([next[5], onlyCount, onlyCount]) == null, "pile can anchor a scroll but its size stays unknown");
         var a = Frame(gems[0], gems[1], gems[2], gems[3]);
         var b = Frame(gems[2], gems[3], gems[4], gems[5], heart);
         var all = RunePages.Merge(a, b);
@@ -89,10 +105,17 @@ internal static class RuneChecks
         {
             ["exalted"] = new() { ["chaos"] = new(20,1) },
             ["divine"] = new() { ["chaos"] = new(1,16) },
+            ["verisium"] = new() { ["chaos"] = new(1000,1) },
             [heart.Tag] = new() { ["chaos"] = new(1,2), ["exalted"] = new(150,1500) },
             [greater.Tag] = new() { ["chaos"] = new(40,8) }
         }, 2);
         var q = Runeshapes.Compare([heart, greater], book, false);
+        var withPile = Runeshapes.Compare([heart, greater, next[5]], book, false);
+        test(withPile.Rewards[2] is { Unit: .001, Total: 0, Marked: false } && withPile.Rewards[2].Display.Contains("/шт.") &&
+            withPile.Rewards[0].Tentative && !withPile.Rewards[0].Best && withPile.Reason.Contains("501"),
+            "pile compares by unit and computes the strictly higher quantity from unrounded stack totals");
+        test(!Runeshapes.Compare([heart, greater, next[5], onlyCount], book, false).Rewards.Any(r => r.Marked) &&
+            !Runeshapes.Compare([next[5]], book, false).Rewards.Any(r => r.Marked), "no ranking with other unknowns or a lone pile");
         test(q.Rewards[0] is { Display: "10 ex", Tentative: true, Volume: 150 } && q.Rewards[1].Display == "8 ex",
             "liquid pair outranks one extreme exchange, full stack display");
         test(RewardPrices.Format(1.999999, book) == "2 хаоса" && RewardPrices.Format(16, book) == "1 div" &&
@@ -136,6 +159,29 @@ internal static class RuneChecks
         sample["item"]!["league"] = Common.League;
         sample["listing"]!["indexed"] = DateTimeOffset.UtcNow.ToString("O");
         test(TradeClient.Parse(sample, target, []) is { Amount: 3 }, "cut gem listings have no rarity");
+        var skill = RuneGems.Target(Runeshapes.ReadChoice("Умение: Дождь клинков"));
+        var support = RuneGems.Target(Runeshapes.ReadChoice("Поддержка: Рунное насыщение"));
+        foreach (var unlevelled in new[] { skill, support })
+        {
+            var search = RuneGems.Query(unlevelled);
+            var misc = search["filters"]!["misc_filters"]!["filters"]!;
+            test(search["type"]!.ToString() == unlevelled.BaseEn && misc["gem_level"] == null &&
+                misc["corrupted"]!["option"]!.ToString() == "false" &&
+                search["filters"]!["type_filters"]!["filters"]!["quality"]!["max"]!.ToString() == "0",
+                "omit only level for unlevelled recipe");
+        }
+        var supportLot = sample.DeepClone().AsObject();
+        supportLot["item"]!["baseType"] = "Runic Infusion";
+        supportLot["item"]!["properties"] = JsonNode.Parse("""
+            [{"name":"[SupportGem|Support], [Attack]","values":[]},{"name":"[SupportGemCategory|Category]","values":[["Runic Infusion",0]]}]
+            """);
+        supportLot["item"]!["sockets"] = null;
+        test(TradeClient.Parse(supportLot, support, []) is { Amount: 3 } && TradeClient.Parse(supportLot, skill, []) == null &&
+            TradeClient.Parse(sample, support, []) == null, "support without a Level property still needs matching gem identity");
+        var lower = sample.DeepClone().AsObject();
+        lower["item"]!["properties"]![0]!["values"]![0]![0] = "15";
+        test(TradeClient.Parse(lower, skill, []) != null && TradeClient.Parse(lower, target, []) == null,
+            "same skill with and without a specified level has different matching rules");
         foreach (Action<JsonNode> change in new Action<JsonNode>[] {
             x => x["baseType"] = "Other", x => x["properties"]![0]!["values"]![0]![0] = "19",
             x => x["corrupted"] = true, x => x["sockets"]!.AsArray().Add(new JsonObject()),
@@ -173,7 +219,7 @@ internal static class RuneChecks
                 test(again[0].Unit == 3 && again[1].Total == 6 && fake.Count == 2 &&
                     Runeshapes.Summary(again, null, offline, false).Source.Contains("кэша"), "repeat gem cache without Trade or conversion requests");
             }
-            test(cache.Gem(target, DateTimeOffset.UtcNow.AddMinutes(31)) == null &&
+            test(cache.Gem(skill, DateTimeOffset.UtcNow) == null && cache.Gem(target, DateTimeOffset.UtcNow.AddMinutes(31)) == null &&
                 cache.Gem(RuneGems.Target(Runeshapes.Parse("Уровень умения 19: Дождь клинков")!), DateTimeOffset.UtcNow) == null, "gem cache expiration and level separation");
             var unavailable = Rows();
             unavailable[0] = new(Runeshapes.Parse("Уровень умения 19: Дождь клинков")!, 0, false, 0);

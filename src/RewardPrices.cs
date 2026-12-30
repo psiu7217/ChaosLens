@@ -49,12 +49,12 @@ internal static class RewardPrices
         bool spread = routes.Values.Any(p => Math.Abs(p.Paid / p.Units / price - 1) > .3);
         var current = Exchange.Rates(choice.Tag, book).Where(p => !p.Converted)
             .Select(p => p.Amount * book.Ratio(p.Id, "chaos")).Where(p => p > 0).Order().ToArray();
-        string range = current.Length > 1 && current[^1] > current[0] * 1.5 ?
+        string range = choice.Count > 0 && current.Length > 1 && current[^1] > current[0] * 1.5 ?
             Format(current[0] * choice.Count, book) + " – " + Format(current[^1] * choice.Count, book) : "";
         string name = unit switch { "chaos" => "хаосы", "divine" => "div", _ => "ex" };
         return new(choice, price, unit != "chaos" || spread, best.Units)
         {
-            Display = Format(price * choice.Count, book),
+            Display = choice.Pile ? Format(price, book) + "/шт." : Format(price * choice.Count, book),
             Backup = prior, Range = range,
             Note = $"Биржа GGG  ·  {name}  ·  {Num(best.Units)} шт.  ·  часов в расчёте {best.Hours}" +
                 (range != "" ? "\nРазброс по валютам за всю награду  ·  " + range :

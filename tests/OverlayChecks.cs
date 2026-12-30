@@ -289,6 +289,18 @@ internal static class OverlayChecks
                 int resets = 0;
                 card.OnResetPages = () => resets++;
                 card.ResetPages.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var pile = Runeshapes.ReadChoice("Груда веризия");
+                var support = Runeshapes.ReadChoice("Поддержка: Рунное насыщение");
+                var skill = Runeshapes.ReadChoice("Умение: Дождь клинков");
+                var pileCard = Runeshapes.Summary([new(pile, .001, false, 1000) { Display = "0.02 ex/шт." },
+                    new(support, .25, true, 10) { Display = "5 ex" }, new(skill, .1, true, 10) { Display = "2 ex" }],
+                    new(Exchange.Boundary, new()), false, false);
+                card.Paint(pileCard, "Shift+F3");
+                string RewardText(int row, int col) =>
+                    ((TextBlock)((Grid)((Border)card.Rewards.Children[row]).Child).Children[col]).Text;
+                if (RewardText(1, 2) != "—" || RewardText(1, 3) != "0.02 ex/шт." || !RewardText(2, 3).Contains("◆") ||
+                    !RewardText(3, 3).StartsWith("≈") || !card.Message.Text.Contains("251"))
+                    throw new Exception("unit price is separate from totals, tierless skill estimate and pile comparison");
                 card.Paint(new Quote { Name = "Обычная вещь" });
                 if (card.PageBar.Visibility != Visibility.Collapsed || resets != 1) throw new Exception("rune reset and gear mode");
                 var badge = new RuneBadge();

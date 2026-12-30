@@ -172,10 +172,12 @@ public static class RuneReader
     // Only keep successful dictionary matches. The key covers the entire
     // processed name, tier and count. Coordinates always come from this frame.
     static readonly Dictionary<string, string> Known = new();
-    readonly record struct Pass(int Width, int Black, int Gain = 3, double Sharpen = 0, bool Nearest = false);
+    readonly record struct Pass(int Width, int Black, int Gain = 3, double Sharpen = 0, bool Nearest = false, double Aspect = 1);
     static readonly Pass[] Normal = [new(1550, 52, Nearest: true), new(1060, 80), new(1950, 80), new(1280, 38)];
     static readonly Pass[] Small = [new(1060, 80), new(1280, 38), new(1550, 52, Nearest: true), new(950, 98),
-        new(1950, 80), new(1210, 62), new(1320, 10, 2, .42), new(1250, 10, 2, .2), new(1230, 0, 2, .35), new(1500, 0, 2)];
+        new(1950, 80), new(1210, 62), new(1320, 10, 2, .42), new(1250, 10, 2, .2), new(1230, 0, 2, .35), new(1500, 0, 2),
+        // A wider rendering separates narrow, merged glyphs in the game's small font.
+        new(1350, 55, 2, .4, Aspect: 1.22), new(1350, 55, 2, .4, Aspect: 1.66)];
 
     // Sharpen the green channel before interpolation on narrow, antialiased labels.
     static int Green(byte[] data, int k, int stride, double strength)
@@ -207,14 +209,14 @@ public static class RuneReader
             {
                 int width = pass.Width;
                 double scale = width / (double)band.Width;
-                int w = (int)((band.Width * .991 - left) * scale) + 40, h = (int)(width * .066) + 32;
+                int w = (int)((band.Width * .991 - left) * scale * pass.Aspect) + 40, h = (int)(width * .066) + 32;
                 var text = Enumerable.Repeat((byte)255, w * h).ToArray();
                 int rightInk = 0;
                 for (int y = 16; y < h - 16; y++)
                     for (int x = 20; x < w - 20; x++)
                     {
                         var fy = band.Top + band.Height / 2.0 + (y - h / 2.0) / scale;
-                        var fx = left + (x - 20) / scale;
+                        var fx = left + (x - 20) / (scale * pass.Aspect);
                         int py = Math.Clamp((int)fy, 0, bmp.Height - 1);
                         int px = (int)fx;
                         int i = (py * bmp.Width + px) * 4;
@@ -242,9 +244,16 @@ public static class RuneReader
                 }
                 var label = await Recognize(engine, text, w, h);
                 var parsed = Runeshapes.Parse(label);
-                if (parsed == null) continue;
+                if (parsed == null)
+                {
+                    // A new reward can be legible even when our catalogue has no entry.
+                    if (best.Length == 0 && label.Length is >= 4 and <= 100 && label.Count(char.IsLetter) >= 4)
+                        best = label;
+                    continue;
+                }
                 readings.Add(parsed);
-                int score = (parsed.Tag != "" ? 2 : 0) + (parsed.Count > 0 ? 1 : 0) + (parsed.Uncertain ? 0 : 1);
+                int score = parsed.Recognized ? 4 :
+                    (parsed.Tag != "" ? 2 : 0) + (parsed.Count > 0 ? 1 : 0) + (parsed.Uncertain ? 0 : 1);
                 if (score > bestScore) { bestScore = score; best = label; }
                 if (score == 4) break;
             }

@@ -8,13 +8,22 @@ class Program
     public static int Main(string[] args)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        if (args.Length == 3 && args[0] == "--rune-preview")
+        if (args.Length is 3 or 4 && args[0] == "--rune-preview")
         {
-            using var frame = new System.Drawing.Bitmap(args[1]);
-            var quote = Task.Run(() => Runeshapes.Scan(frame, false, CancellationToken.None)).GetAwaiter().GetResult();
+            var quote = Task.Run(async () =>
+            {
+                RuneChoice[]? previous = null;
+                if (args.Length == 4)
+                {
+                    using var first = new System.Drawing.Bitmap(args[1]);
+                    previous = await Runeshapes.ReadPage(first, CancellationToken.None);
+                }
+                using var frame = new System.Drawing.Bitmap(args[^2]);
+                return await Runeshapes.Scan(frame, false, CancellationToken.None, previous);
+            }).GetAwaiter().GetResult();
             var preview = new Card();
             preview.Paint(quote, "Shift+F3");
-            preview.RenderFile(args[2]);
+            preview.RenderFile(args[^1]);
             return 0;
         }
         if (args.Length == 3 && args[0] is "--preview" or "--live-preview")

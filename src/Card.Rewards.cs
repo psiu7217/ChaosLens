@@ -40,7 +40,7 @@ public partial class Card
         {
             var label = new TextBlock
             {
-                Text = text, FontSize = heading ? 12 : col == 3 ? 15 : 13,
+                Text = text, FontSize = heading || col == 3 && row?.Choice.Pile == true ? 12 : col == 3 ? 15 : 13,
                 Foreground = Ink(heading ? "#D5B37B" : color),
                 FontWeight = bold || marked || heading ? FontWeights.SemiBold : FontWeights.Normal,
                 TextAlignment = col == 3 ? TextAlignment.Right : col == 1 ? TextAlignment.Left : TextAlignment.Center,
@@ -59,15 +59,18 @@ public partial class Card
             var choice = row.Choice;
             Cell(0, number.ToString(), marked ? accent : "#B8A48B");
             Cell(1, choice.Name + (choice.Uncertain ? "  ?" : ""), marked ? accent : "#E8DAC1");
-            Cell(2, choice.Count > 0 ? choice.Count.ToString() : "?", "#CCBAA1");
-            string price = row.Total <= 0 ? "—" : row.Display != "" ? row.Display : Price(row.Total);
+            Cell(2, choice.Count > 0 ? choice.Count.ToString() : choice.Pile ? "—" : "?", "#CCBAA1");
+            string price = choice.Pile && row.Unit > 0 ? row.Display :
+                row.Total <= 0 ? "—" : row.Display != "" ? row.Display : Price(row.Total);
+            if (choice.Skill != "" && choice.Level == 0 && !choice.Support && row.Total > 0) price = "≈ " + price;
             Cell(3, (marked ? "◆ " : "") + price, marked ? accent : "#F2D59E", true);
             hint = $"Строка {number}  ·  {choice.Name}\n" +
                 (row.Unit > 0 ? Price(row.Unit) + " за шт." + (row.Total > 0 ? "   ·   всего " + Price(row.Total) : "") :
-                choice.Tag == "" ? "Не распознано название." : "Нет точной цены.") +
+                choice.Tag == "" ? "Название не удалось сопоставить со справочником." : "Нет точной цены.") +
                 (row.Note == "" ? "" : "\n" + row.Note) +
                 (row.Thin && row.Unit > 0 && !row.Backup ? choice.Skill != "" ? "\nМало продавцов." : "\nМало обменов." : "") +
-                (choice.Uncertain || choice.Count <= 0 ? "\nПроверь название и количество." : "");
+                (choice.Pile ? "\nКоличество веризия в груде не указано." :
+                    choice.Uncertain || choice.Count <= 0 ? "\nПроверь название и количество." : "");
         }
         return new Border
         {

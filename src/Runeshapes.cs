@@ -5,6 +5,9 @@ public record RuneChoice(string Name, string Tag, int Count, bool Uncertain = fa
     internal System.Drawing.Rectangle Band { get; init; }
     internal string Skill { get; init; } = "";
     internal int Level { get; init; }
+    internal bool Support { get; init; }
+    internal bool Pile { get; init; }
+    internal bool Recognized => !Uncertain && Tag != "" && (Count > 0 || Pile);
 }
 public record RewardRow(RuneChoice Choice, double Unit, bool Indirect, double Volume, bool Best = false)
 {
@@ -34,9 +37,13 @@ public static class Runeshapes
         return dict;
     });
     static readonly Regex CountSuffix = new(@"^(?<title>.+?)\s*[\(（]\s*(?<n>[0-9]{1,3})\s*[\)）]\s*[.,]?$");
-    static readonly Lazy<Dictionary<string, string>> Skills = new(() =>
-        Lexicon.SkillNames.DistinctBy(Key).ToDictionary(Key, s => s));
-    static readonly Regex SkillPrefix = new(@"^(?:уровень\s*умения|(?:skill\s+)?level)\s*([0-9]{1,2})\s*[:：.]?\s*([^\d]+)$", RegexOptions.IgnoreCase);
+    static readonly Lazy<Dictionary<(string, bool), string>> Skills = new(() =>
+        Lexicon.SkillNames.GroupBy(s => (Key(s), Lexicon.Item(s)[1] == "Support Skill Gem"))
+            .Where(g => g.Select(s => Lexicon.Item(s)[0]).Distinct().Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First()));
+    static readonly Regex SkillPrefix = new(
+        @"^(?:(?:уровень\s*умения|(?:skill\s+)?level)\s*(?<level>[0-9]{1,2})|(?<support>поддержка|support)|умение|skill)\s*[:：.]?\s*(?<title>[^\d]+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     // Tolerate a single OCR error in long names. Never correct a digit or silently
     // pick one of two different exchange items.
     static bool Near(string a, string b)
@@ -56,18 +63,26 @@ public static class Runeshapes
         string name = match.Success ? match.Groups["title"].Value.Trim() : Regex.Replace(text, @"\s+[\(（]?[IlОOоo][\)）]$", "").Trim();
         if (name.StartsWith("? ")) return new(name[2..], "", count, true);
         var gem = SkillPrefix.Match(name);
-        if (gem.Success && int.TryParse(gem.Groups[1].Value, out int level) && level is >= 1 and <= 20)
+        if (gem.Success)
         {
-            string title = gem.Groups[2].Value.Trim(), skillKey = Key(title);
-            if (Skills.Value.TryGetValue(skillKey, out var skill))
+            bool support = gem.Groups["support"].Success;
+            int level = 0;
+            if (gem.Groups["level"].Success && (!int.TryParse(gem.Groups["level"].Value, out level) || level is < 1 or > 20))
+                return null;
+            string title = gem.Groups["title"].Value.Trim();
+            if (Skills.Value.TryGetValue((Key(title), support), out var skill))
             {
                 string english = Lexicon.Item(skill)[0];
-                return new($"{skill} · ур. {level}", $"gem:{english}:{level}", match.Success ? count : 1)
-                    { Skill = english, Level = level };
+                string display = level > 0 ? $"{skill} · ур. {level}" : (support ? "Поддержка · " : "Умение · ") + skill;
+                string tag = support ? $"support:{english}" : $"gem:{english}:{level}";
+                return new(display, tag, match.Success ? count : 1) { Skill = english, Level = level, Support = support };
             }
-            return new($"{title} · ур. {level}", "", 1, true);
+            return new(name, "", count, true);
         }
         string key = Key(name);
+        // The panel specifies one pile but not the number of currency units in it.
+        if (key is "грудаверизия" or "verisiumpile" or "pileofverisium")
+            return new("Груда веризия", "verisium", 0) { Pile = true };
         if (Names.Value.TryGetValue(key, out var item)) return item with { Count = count };
         if (!key.Any(char.IsDigit))
         {
@@ -81,18 +96,25 @@ public static class Runeshapes
     // Require a dictionary hit plus two independent passes reading the same digits.
     internal static string? Consensus(List<RuneChoice> readings)
     {
-        var exact = readings.FirstOrDefault(c => !c.Uncertain && c.Tag != "" && c.Count == 0 && c.Skill == "");
+        var exact = readings.FirstOrDefault(c => !c.Uncertain && c.Tag != "" && c.Count == 0 && !c.Pile && c.Skill == "");
         if (exact == null || readings.Any(c => c.Tag != "" && c.Tag != exact.Tag)) return null;
         var counts = readings.Where(c => c.Count > 0).Select(c => c.Count).ToArray();
         return counts.Length >= 2 && counts.All(n => n == counts[0]) ? $"{exact.Name} ({counts[0]})" : null;
     }
 
+    internal static RuneChoice ReadChoice(string text) => Parse(text) ??
+        new RuneChoice(string.IsNullOrWhiteSpace(text) ? "Не прочитано" : text, "", 0, true);
+
+    internal static async Task<RuneChoice[]> ReadPage(System.Drawing.Bitmap frame, CancellationToken cancel)
+    {
+        var lines = await RuneReader.Read(frame, cancel);
+        return lines.Select(l => ReadChoice(l.Text) with { Band = l.Band }).ToArray();
+    }
+
     public static async Task<Quote> Scan(System.Drawing.Bitmap frame, bool offline, CancellationToken cancel,
         RuneChoice[]? previous = null, IProgress<Quote>? progress = null)
     {
-        var lines = await RuneReader.Read(frame, cancel);
-        var choices = lines.Select(l => (Parse(l.Text) ?? new RuneChoice("Не прочитано", "", 0, true))
-            with { Band = l.Band }).ToArray();
+        var choices = await ReadPage(frame, cancel);
         cancel.ThrowIfCancellationRequested();
         if (!choices.Any(c => c.Tag != "" || c.Count > 0)) return new Quote
         {
@@ -151,6 +173,7 @@ public static class Runeshapes
         bool oldRunes = runes && DateTimeOffset.UtcNow - runeTime > TimeSpan.FromHours(2);
         bool old = mixed && (book == null || book.End < Exchange.Boundary) || oldRunes;
         int known = rows.Count(r => r.Total > 0 && !r.Choice.Uncertain);
+        int piles = rows.Count(r => r.Choice.Pile);
         var q = new Quote
         {
             Name = "Рунотворческие комбинации", RunePanel = true,
@@ -173,9 +196,10 @@ public static class Runeshapes
         if (book == null && !runes && !gems) q.Reason = "Нет сводки биржи. Проверь подключение или выключи офлайн-режим.";
         else if (rows.Any(r => r.Choice.Skill != "" && r.Total <= 0))
             q.Reason = $"Оценено {known} из {rows.Length}. По части камней мало свежих лотов или нет курса. Лидер не выбран.";
-        else if (known < rows.Length) q.Reason = $"Оценено {known} из {rows.Length}. Сверь названия, уровни и количество. Лидер не выбран.";
+        else if (known + piles < rows.Length) q.Reason = $"Оценено {known} из {rows.Length}. Сверь названия, уровни и количество. Лидер не выбран.";
         else if (oldRunes || old && (!runes || book == null || Exchange.Boundary - book.End > 3600))
             q.Reason = "Прошлая сводка. За это время цены могли измениться.";
+        else if (piles > 0) ComparePile(q, rows, old || backup);
         else if (rows.Length == 1) q.Reason = "Прочитана одна награда. Проверь, видны ли остальные строки.";
         else if (rows.Length >= 2)
         {
@@ -204,10 +228,35 @@ public static class Runeshapes
                 q.Reason = liquid.r == null ? "Мало обменов. Перед выбором проверь курс." :
                     $"Больше обменов у награды №{liquid.i + 1}  ·  {liquid.r.Display}";
             }
-            if (diff > 1e-8 && first.r.Choice.Band.IsEmpty && rows.Any(r => !r.Choice.Band.IsEmpty))
-                q.Details = $"◆  №{first.i + 1}  ·  {first.r.Display}  ·  " +
-                    (first.i < Array.FindIndex(rows, r => !r.Choice.Band.IsEmpty) ? "прокрути вверх" : "прокрути вниз");
         }
+        int leader = Array.FindIndex(rows, r => r.Marked);
+        int visible = Array.FindIndex(rows, r => !r.Choice.Band.IsEmpty);
+        if (leader >= 0 && visible >= 0 && rows[leader].Choice.Band.IsEmpty)
+            q.Details = $"◆  №{leader + 1}  ·  {rows[leader].Display}  ·  " +
+                (leader < visible ? "прокрути вверх" : "прокрути вниз");
         return q;
+    }
+
+    // A pile cannot compete on its single-unit price. Compare complete rewards
+    // separately, then express their value as a break-even quantity.
+    static void ComparePile(Quote q, RewardRow[] rows, bool stale)
+    {
+        var pile = rows.First(r => r.Choice.Pile);
+        var priced = rows.Select((r, i) => (r, i)).Where(x => x.r.Total > 0).OrderByDescending(x => x.r.Total).ToArray();
+        q.Reason = pile.Unit > 0 ? "Размер груды неизвестен. Показан курс за штуку." : "Размер груды и курс веризия неизвестны.";
+        if (stale) { q.Reason = "Прошлая сводка. Обнови цены перед выбором."; return; }
+        if (priced.Length == 0) return;
+        var (top, index) = priced[0];
+        bool tie = priced.Length > 1 && top.Total - priced[1].r.Total <= 1e-8;
+        if (tie) q.Details = "Среди оценённых наград несколько равных по цене.";
+        else if (priced.Length > 1)
+        {
+            rows[index] = top with { Tentative = true };
+            q.Details = $"◆  №{index + 1}  ·  дороже остальных с известной ценой";
+        }
+        if (pile.Unit <= 0) return;
+        double required = Math.Floor(top.Total / pile.Unit + 1e-9) + 1;
+        string reference = tie ? "лучших наград" : $"№{index + 1}";
+        q.Reason = $"Размер груды неизвестен. Чтобы она была дороже {reference}, нужно от {required:N0} шт. веризия.";
     }
 }
