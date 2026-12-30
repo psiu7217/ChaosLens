@@ -95,7 +95,7 @@ public static class Feeds
         }
         catch { return []; }
     }
-    public static async Task<Feed?> Get(string type, bool offline = false)
+    public static async Task<Feed?> Get(string type, bool offline = false, int cacheMinutes = 10)
     {
         await Gate.WaitAsync();
         try
@@ -103,7 +103,7 @@ public static class Feeds
             string path = Path.Combine(Root, type + ".json");
             var old = Load(path);
             if (old != null) try { Archive(type, old); } catch { }
-            if (offline || old?.Age.TotalMinutes < (type.StartsWith("Unique") ? 60 : 10) || Retry.GetValueOrDefault(type) > DateTimeOffset.UtcNow) return old;
+            if (offline || old?.Age.TotalMinutes < (type.StartsWith("Unique") ? 60 : cacheMinutes) || Retry.GetValueOrDefault(type) > DateTimeOffset.UtcNow) return old;
             string route = type.StartsWith("Unique") ? "stash/current/item" : "exchange/current";
             var url = "https://poe.ninja/poe2/api/economy/" + route + "/overview?league=" + Uri.EscapeDataString(League) + "&type=" + type;
             try

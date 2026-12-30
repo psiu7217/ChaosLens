@@ -59,6 +59,46 @@ internal static class RareChecks
             CheckRing(next with { Rolls = [24,106,22,20.5] }).Value > price.Value &&
             CheckRing(next with { Base = "Iron Ring" }).Value > price.Value, "a single, stale or weaker rival cannot set the price");
 
+        const string lazuli = """
+            Класс предмета: Кольца
+            Редкость: Редкий
+            Тест
+            Кольцо с лазуритом
+            --------
+            Уровень предмета: 81
+            --------
+            +23 к максимуму маны (implicit)
+            --------
+            Добавляет от 24 до 34 урона от холода к атакам
+            37% увеличение урона хаосом
+            +37% к сопротивлению огню
+            +22 к силе
+            18% повышение скорости регенерации маны
+            15% увеличение радиуса обзора
+            """;
+        var attackRing = Item.Parse(lazuli);
+        var attackStats = Comparison.ForTrade(attackRing);
+        var filterRing = Comparison.Query(attackRing, attackStats)!;
+        test(attackStats.Length == 4 && Min(filterRing, "explicit.stat_736967255") == 35 &&
+            Min(filterRing, "explicit.stat_4067062424") == 27 && Min(filterRing, "pseudo.pseudo_total_elemental_resistance") == 35 &&
+            Min(filterRing, "pseudo.pseudo_total_strength") == 19, "flat cold, chaos damage, resistance and strength all required");
+        test(Comparison.OpenDamageRing(attackRing) && !Comparison.OpenDamageRing(Item.Parse(lazuli + "\n+90 к максимуму здоровья")) &&
+            !Comparison.OpenDamageRing(Item.Parse(lazuli.Replace("18%", "40%"))) &&
+            !Comparison.OpenDamageRing(Item.Parse(lazuli + "\nОсквернено")), "hybrid mana/light suffix requires a known affix combination");
+        var cold = Row("Iron Ring", ["Adds 22 to 36 [Cold] damage to [Attack|Attacks]", "35% increased [Chaos] Damage",
+            "+21 to [Strength]", "+39% to [Resistances|Cold Resistance]"], 81);
+        var actual = TradeClient.Parse(cold, attackRing, attackStats)!;
+        test(actual.Rolls.SequenceEqual([35d,29,39,21]), "read chaos damage independently from resistance in Trade results");
+        var range = new double[] { 5,8,10,10,23,23,23,46,46,46 }.Select((price,i) =>
+            actual with { Seller = i.ToString(), Amount = price }).ToArray();
+        var matchRing = LiveMarket.Estimate(attackRing, attackStats, range, 283, rates, now);
+        test(matchRing.Equivalent == "10 ex" && matchRing.Quick == null && matchRing.Reason.Contains("префикс") &&
+            matchRing.Prices.Length == 10, "three coherent lower listings before a price cliff");
+        test((await Valuation.Check(attackRing, true)).Value == null, "avoid snapshot ignoring percent damage");
+        var noBonus = Item.Parse(lazuli.Replace("37% увеличение урона хаосом", "37% к сопротивлению хаосу"));
+        test(!Comparison.DamageRing(noBonus) && Comparison.ForTrade(noBonus).Any(k => k.Key == Comparison.Chaos),
+            "chaos resistance cannot trigger the damage rule");
+
         const string shieldText = """
             Класс предмета: Ростовые щиты
             Редкость: Редкий

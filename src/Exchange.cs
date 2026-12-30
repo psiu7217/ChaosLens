@@ -98,6 +98,12 @@ public static class Exchange
         for (int i = 1; i <= 72; i++) if (Load(end - 3600 * i) is { } book) return book;
         return null;
     }
+    // Reuse observations already made on this PC. Never download missing hours.
+    internal static IEnumerable<ExchangeBook> Recent(long end)
+    {
+        for (int i = 1; i < 6; i++)
+            if (Load(end - i * 3600) is { Version: >= 2 } book) yield return book;
+    }
     static void Store(ExchangeBook book)
     {
         try

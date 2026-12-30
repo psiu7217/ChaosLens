@@ -124,7 +124,7 @@ internal static class OverlayChecks
                 card.OnUpdate = () => installs++;
                 card.CheckButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (checks != 1 || installs != 0 || card.Pinned) throw new Exception("check must not install or pin");
-                var newer = new Version(1, 9, 0);
+                var newer = new Version(1, 10, 0);
                 card.SetUpdate(newer, -1, "Проверяю обновления на GitHub…", checking: true);
                 if (card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Visible ||
                     card.UpdateButton.Visibility != Visibility.Collapsed) throw new Exception("check in progress");
@@ -272,6 +272,14 @@ internal static class OverlayChecks
                     Details = "Разница с ближайшим вариантом   +1.86 хаоса", Foot = "Стоимость наград  ·  средний курс за час"
                 }, "Shift+F3");
                 Save("runeshapes");
+                if (card.Rewards.Children.Count != 3 || card.KeyTip.Text != "Shift+F3") throw new Exception("reward table and shortcut");
+                var badge = new RuneBadge();
+                badge.Hide();
+                var label = RuneBadge.Label(new RewardRow(new RuneChoice("Test", "", 1), 2, false, 1)
+                    { Display = "2 хаоса", Tentative = true });
+                if (badge.ShowActivated || badge.IsHitTestVisible || badge.ShowInTaskbar || !badge.Topmost ||
+                    ((TextBlock)label.Child).Text != "◆  ≈ 2 хаоса") throw new Exception("non-interactive marker");
+                badge.Close();
                 if (card.DetailRows.Children.Count != 0 || card.More.Visibility != Visibility.Collapsed) throw new Exception("stale detail rows");
                 card.Pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!card.Pinned || card.Plot.Visibility != Visibility.Collapsed) throw new Exception("pin or chart state");

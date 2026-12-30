@@ -11,6 +11,7 @@ public class Quote
     public DateTimeOffset FeedTime;
     public Rate[] Rates = [];
     public RewardRow[] Rewards = [];
+    internal bool RunePanel;
     public int Stack = 1;
     public string Notice = "";
     public string Name = "", Base = "", Source = "", Status = "", Reason = "", Details = "", Extra = "", Trade = "", Strict = "", Foot = "";

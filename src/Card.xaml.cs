@@ -55,7 +55,7 @@ public partial class Card : Window
         Visible(Rewards, q.Rewards.Length > 0);
         BodyScroll.ScrollToTop();
         Rewards.Children.Clear();
-        foreach (var reward in q.Rewards) Rewards.Children.Add(RewardCell(reward));
+        if (q.Rewards.Length > 0) ShowRewards(q.Rewards);
         Set(Amount, q.Headline);
         Set(SideLabel, q.Quick != null ? "БЫСТРЕЕ" : q.Equivalent != "" ? "ЭКВИВАЛЕНТ" : "");
         Set(Side, q.Quick != null ? q.Offer : q.Equivalent);
@@ -139,48 +139,6 @@ public partial class Card : Window
         ConfidenceScale.ScaleX = rating.Score / 100d;
     }
 
-    static FrameworkElement RewardCell(RewardRow row)
-    {
-        var choice = row.Choice;
-        string count = choice.Count > 0 ? choice.Count.ToString() : "?";
-        var cell = new StackPanel();
-        cell.Children.Add(new TextBlock
-        {
-            Text = (row.Best ? "◆  " : "") + choice.Name + "  × " + count + (choice.Uncertain ? "  ?" : ""),
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Ink("#F8E8CE"),
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 15
-        });
-        var amounts = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-        var unit = new TextBlock
-        {
-            Text = row.Unit > 0 ? Price(row.Unit) + " / шт." : "Нет котировки",
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Ink("#C7B79E")
-        };
-        DockPanel.SetDock(unit, Dock.Right);
-        amounts.Children.Add(unit);
-        amounts.Children.Add(new TextBlock
-        {
-            Text = row.Total > 0 ? "≈ " + Price(row.Total) + (row.Indirect ? " *" : "") : "Нет суммы",
-            FontWeight = FontWeights.SemiBold,
-            FontSize = 22,
-            Foreground = Ink(row.Best ? "#9DE3B1" : "#F5D49C")
-        });
-        cell.Children.Add(amounts);
-        return new Border
-        {
-            Child = cell,
-            CornerRadius = new CornerRadius(2),
-            Padding = new Thickness(12, 9, 12, 10),
-            Margin = new Thickness(0, 6, 0, 0),
-            Background = Ink(row.Best ? "#15291E" : "#211D19"),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Ink(row.Best ? "#659668" : "#604927")
-        };
-    }
     static FrameworkElement RateCell(Rate rate, int count, bool hourly)
     {
         var cell = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };

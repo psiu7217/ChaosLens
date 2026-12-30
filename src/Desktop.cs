@@ -33,7 +33,8 @@ internal static class Windows
         Input[] keys = [Key(17), Key(67), Key(67, true), Key(17, true)];
         return SendInput(4, keys, Marshal.SizeOf<Input>()) == 4;
     }
-    public static void NoActivate(IntPtr hwnd) => SetStyle(hwnd, -20, GetStyle(hwnd, -20) | 0x08000000 | 0x80);
+    public static void NoActivate(IntPtr hwnd, bool clickThrough = false) =>
+        SetStyle(hwnd, -20, GetStyle(hwnd, -20) | 0x08000000 | 0x80 | (clickThrough ? 0x20 : 0));
     public static bool IsGame(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return false;
@@ -55,6 +56,7 @@ internal sealed partial class Desktop : IDisposable
     const int Id = 0x434C;
     const int RuneId = Id + 1;
     readonly Card card = new();
+    readonly RuneBadge badge = new();
     readonly IntPtr handle;
     readonly Forms.NotifyIcon tray;
     readonly Forms.ContextMenuStrip menu = new();
@@ -203,6 +205,7 @@ internal sealed partial class Desktop : IDisposable
             if (!runeRegistered) Notify("Shift+" + KeyName + " занята. Выбери другую клавишу в меню ChaosLens.");
             if (!registered) { failed = true; Notify(KeyName + " занята. Выбери другую клавишу в меню ChaosLens."); }
         }
+        if (badge.IsVisible && (!card.IsVisible || !game || !badge.Current(active, now))) badge.Hide();
         if (updateStatusUntil != 0 && now >= updateStatusUntil) UpdateBanner();
         if (card.IsVisible)
         {
@@ -228,6 +231,7 @@ internal sealed partial class Desktop : IDisposable
     }
     void Cancel()
     {
+        badge.Hide();
         request++;
         prices.Cancel();
     }
@@ -238,6 +242,7 @@ internal sealed partial class Desktop : IDisposable
         // tooltip before cancelling a search that we may be about to reuse.
         int mine = ++request;
         capturing = mine;
+        badge.Hide();
         if (card.IsVisible) card.Hide();
         try
         {
@@ -261,7 +266,8 @@ internal sealed partial class Desktop : IDisposable
             }
             if (mine != request) return;
             // Read exactly one source: the new item text OR one panel image.
-            using var frame = runes ? RuneReader.Capture(active) : null;
+            System.Drawing.Rectangle panel = default;
+            using var frame = runes ? RuneReader.Capture(active, out panel) : null;
             string? description = runes ? null : Clipboard.GetText(TextDataFormat.UnicodeText);
             var i = description == null ? null : Item.Parse(description);
             capturing = 0;
@@ -269,12 +275,14 @@ internal sealed partial class Desktop : IDisposable
             var calculation = prices.Start(description, token =>
                 frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache), offline);
             if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request)
-                Show(runes ? new Quote { Name = "Рунотворчество", Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.CanSearchTrade ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
+                Show(runes ? new Quote { Name = "Рунотворчество", RunePanel = true, Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.CanSearchTrade ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
             var q = await calculation;
             if (mine != request || copy && active != Windows.GetForegroundWindow()) return;
             last = q;
             State(q.Reused ? "trade-cache" : q.Rewards.Length > 0 ? "runes" : q.Live ? "trade" : q.Hourly ? "exchange" : q.Value != null ? "snapshot" : "manual");
             Show(q, copy);
+            if (runes && copy && q.Rewards.FirstOrDefault(r => r.Marked) is { } leader)
+                PlaceBadge(active, panel, leader);
         }
         catch (OperationCanceledException) when (mine != request || runes) { }
         catch (Exception ex)
@@ -282,7 +290,7 @@ internal sealed partial class Desktop : IDisposable
             if (mine != request) return;
             prices.Cancel();
             State("no result");
-            Show(new Quote { Name = "Нет оценки", Reason = ex is InvalidDataException ? ex.Message : runes ? "Не удалось прочитать список. Проверь оконный режим и язык распознавания Windows." : "Не удалось прочитать данные. Проверь буфер и базу." }, copy);
+            Show(new Quote { Name = "Нет оценки", RunePanel = runes, Reason = ex is InvalidDataException ? ex.Message : runes ? "Не удалось прочитать список. Проверь оконный режим и язык распознавания Windows." : "Не удалось прочитать данные. Проверь буфер и базу." }, copy);
         }
         finally { if (capturing == mine) capturing = 0; }
     }
@@ -307,12 +315,12 @@ internal sealed partial class Desktop : IDisposable
     {
         gameCard = fromGame;
         deadline = Environment.TickCount64 + 14000;
-        card.Paint(q, q.Rewards.Length > 0 ? "Shift+" + KeyName : KeyName, options.Offline);
+        card.Paint(q, q.RunePanel ? "Shift+" + KeyName : KeyName, options.Offline);
         if (!card.Dragging) PositionCard();
     }
     public void Dispose()
     {
         updateTask?.Cancel();
-        Cancel(); timer.Stop(); Release(); State("stopped"); tray.Visible = false; tray.Dispose(); menu.Dispose();
+        Cancel(); badge.Close(); timer.Stop(); Release(); State("stopped"); tray.Visible = false; tray.Dispose(); menu.Dispose();
     }
 }

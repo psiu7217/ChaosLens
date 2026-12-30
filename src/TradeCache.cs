@@ -28,7 +28,7 @@ public sealed class TradeCache(string file)
             it.Corrupt,
             it.Fractured,
             it.Special,
-            comparison = Comparison.OpenShield(it) ? 4 :
+            comparison = Comparison.DamageRing(it) ? 5 : Comparison.OpenShield(it) ? 4 :
                 it.Kind == "rare" && (it.Category is "Ring" or "Shield" || it.Weapon) ? 3 : 2,
             skill = it.Granted?.TradeId,
             skillLevel = it.Granted?.Roll,

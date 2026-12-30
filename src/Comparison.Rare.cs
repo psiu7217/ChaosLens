@@ -8,6 +8,33 @@ public static partial class Comparison
     internal static bool ManaRing(Item it) => it.Kind == "rare" && it.Category == "Ring" &&
         it.Explicit.GetValueOrDefault(Mana) >= 60 && it.V(Intellect) >= 20;
 
+    static string DamageLabel(string key) => key switch
+    {
+        "#% increased chaos damage" => "Урон хаосом %",
+        "#% increased cold damage" => "Урон холодом %",
+        "#% increased fire damage" => "Урон огнём %",
+        "#% increased lightning damage" => "Урон молнией %",
+        "#% increased physical damage" => "Физ. урон %",
+        _ => ""
+    };
+
+    internal static bool DamageRing(Item it) => it.Kind == "rare" && it.Category == "Ring" &&
+        it.Explicit.Any(p => p.Value >= 25 && DamageLabel(p.Key) != "");
+
+    internal static bool OpenDamageRing(Item it)
+    {
+        // Mana regeneration and light radius can be two lines of one suffix.
+        // Only infer a spare prefix when all other mod families are accounted for.
+        if (!DamageRing(it) || it.Corrupt || it.Special || it.Fractured || it.Unknown.Count != 0 ||
+            it.Explicit.Count != 6 || it.ExplicitLines != 6) return false;
+        var rolls = it.Explicit;
+        return rolls.GetValueOrDefault("#% increased mana regeneration rate") is >= 18 and <= 22 &&
+            rolls.GetValueOrDefault("#% increased light radius") == 15 &&
+            rolls.Keys.Any(k => k.StartsWith("adds # to #") && k.EndsWith("damage to attacks")) &&
+            rolls.Keys.Any(k => k is "# to strength" or "# to dexterity" or "# to intelligence") &&
+            rolls.Keys.Any(k => k is "#% to fire resistance" or "#% to cold resistance" or "#% to lightning resistance");
+    }
+
     // Trade indexes defence and physical weapon damage at attainable 20% quality.
     // The local snapshot model has its own (zero-quality) units.
     internal static double AtQuality(double raw, double quality) =>

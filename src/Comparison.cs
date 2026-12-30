@@ -32,10 +32,14 @@ public static partial class Comparison
         }
         foreach (var (k, v) in it.Values)
         {
+            if (live && it.Kind == "rare" && it.Category == "Ring" && DamageLabel(k) is { Length: > 0 } label &&
+                it.Explicit.TryGetValue(k, out double bonus) && bonus >= 25)
+                Add(k, label, 45 + bonus * .9, raw: bonus);
             if (k.Contains("to level of all")) Add(k, SkillName(k), 160 + v, null, true);
             if (k.Contains("additional arrow") || k.Contains("additional projectile")) Add(k, "Доп. снаряды", 160, null, true);
             if (k.StartsWith("adds # to #") && k.EndsWith("to attacks"))
-                Add(k, k.Contains("physical") ? "Физ. к атакам" : k.Contains("cold") ? "Холод к атакам" : k.Contains("fire") ? "Огонь к атакам" : "Молния к атакам",
+                Add(k, k.Contains("physical") ? "Физ. к атакам" : k.Contains("cold") ? "Холод к атакам" : k.Contains("fire") ? "Огонь к атакам" :
+                    k.Contains("chaos") ? "Хаос к атакам" : "Молния к атакам",
                     34 + Math.Min(44, v * (k.Contains("physical") ? 2 : 1)));
         }
         if (it.Weapon && it.Total > 0)

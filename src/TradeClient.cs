@@ -179,7 +179,7 @@ public sealed class TradeClient
             // One or two exact variants are valuable evidence. A broad first
             // page can hide both behind cheaper rolls of the same unique.
             if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase && !item.IsWaystone &&
-                !Comparison.OpenShield(item) && !Comparison.ByDamage(stats) && !Comparison.ManaRing(item) &&
+                !Comparison.OpenShield(item) && !Comparison.ByDamage(stats) && !Comparison.ManaRing(item) && !Comparison.DamageRing(item) &&
                 (page.Ids.Length == 0 || !Comparison.Variant(item)))
             {
                 var fewer = Comparison.Relax(item, stats);

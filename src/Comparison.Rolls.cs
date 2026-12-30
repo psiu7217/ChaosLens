@@ -8,7 +8,7 @@ public static partial class Comparison
     internal static bool Variant(Item it) => it.Kind == "unique" && (it.English == "Morior Invictus" || it.Explicit.Keys.Any(PerSocket));
     internal static bool BaseMatters(Item it) => it.Kind == "rare" && it.Caster;
     internal static bool NeedsExactCache(Item it) => Variant(it) || BaseMatters(it) && it.V(Decay) > 0 ||
-        OpenShield(it) || ManaRing(it) || it.Weapon && ByDamage(ForTrade(it));
+        OpenShield(it) || ManaRing(it) || DamageRing(it) || it.Weapon && ByDamage(ForTrade(it));
     internal static bool BonusLevel(string key) => key.Contains("to level of all");
     internal static bool ExtraElement(string key) => key.StartsWith("gain #% of damage as extra ") && key.EndsWith(" damage");
 

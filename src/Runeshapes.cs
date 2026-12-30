@@ -1,9 +1,20 @@
 namespace ChaosLens;
 
-public record RuneChoice(string Name, string Tag, int Count, bool Uncertain = false);
+public record RuneChoice(string Name, string Tag, int Count, bool Uncertain = false)
+{
+    internal System.Drawing.Rectangle Band { get; init; }
+}
 public record RewardRow(RuneChoice Choice, double Unit, bool Indirect, double Volume, bool Best = false)
 {
     public double Total => Unit * Choice.Count;
+    internal bool Tentative { get; init; }
+    internal bool Marked => Best || Tentative;
+    internal bool Thin => Volume < 10;
+    internal bool Backup { get; init; }
+    internal DateTimeOffset? RuneStamp { get; init; }
+    internal string Note { get; init; } = "";
+    internal string Range { get; init; } = "";
+    internal string Display { get; init; } = "";
 }
 public static class Runeshapes
 {
@@ -51,52 +62,86 @@ public static class Runeshapes
     public static async Task<Quote> Scan(System.Drawing.Bitmap frame, bool offline, CancellationToken cancel)
     {
         var lines = await RuneReader.Read(frame, cancel);
-        var choices = lines.Select(Parse).OfType<RuneChoice>().ToArray();
+        var choices = lines.Select(l => (Parse(l.Text) ?? new RuneChoice("Не прочитано", "", 0, true))
+            with { Band = l.Band }).ToArray();
         cancel.ThrowIfCancellationRequested();
-        if (choices.Length == 0) return new Quote { Name = "Рунотворчество", Reason = "Не вижу названий наград. Открой список комбинаций слева, убери курсор с текста и повтори сканирование." };
+        if (!choices.Any(c => c.Tag != "" || c.Count > 0)) return new Quote
+        {
+            Name = "Рунотворчество", RunePanel = true,
+            Reason = "Не вижу названий наград. Открой список комбинаций слева, убери курсор с текста и повтори сканирование."
+        };
+        bool cached = Exchange.Latest is { Version: >= 2 };
         var book = await Exchange.Get(offline, cancel);
         cancel.ThrowIfCancellationRequested();
-        return Compare(choices, book, offline);
+        var history = book == null ? [] : Exchange.Recent(book.End).ToArray();
+        var rows = choices.Select(c => RewardPrices.For(c, book, history)).ToArray();
+        // One shared category snapshot, never a request per row.
+        if (choices.Any(RewardPrices.IsRune))
+        {
+            var feed = await Feeds.Get("Runes", offline, cacheMinutes: 60).WaitAsync(cancel);
+            if (feed != null) rows = rows.Select(r => RewardPrices.Fill(r, feed, book)).ToArray();
+        }
+        cancel.ThrowIfCancellationRequested();
+        return Summary(rows, book, offline, cached);
     }
 
-    public static Quote Compare(RuneChoice[] choices, ExchangeBook? book, bool offline)
+    public static Quote Compare(RuneChoice[] choices, ExchangeBook? book, bool offline) =>
+        Summary(choices.Select(c => RewardPrices.For(c, book, [])).ToArray(), book, offline, false);
+
+    internal static Quote Summary(RewardRow[] rows, ExchangeBook? book, bool offline, bool cached)
     {
-        if (book != null && (book.End > Exchange.Boundary || Exchange.Boundary - book.End > 72 * 3600)) book = null;
-        var rows = choices.Select(choice =>
-        {
-            if (book == null || choice.Tag == "") return new RewardRow(choice, 0, false, 0);
-            if (choice.Tag == "chaos") return new RewardRow(choice, 1, false, double.PositiveInfinity);
-            var rate = Exchange.Rates(choice.Tag, book).FirstOrDefault(x => x.Id == "chaos");
-            return new RewardRow(choice, rate?.Amount ?? 0, rate?.Converted ?? false, rate?.Units ?? 0);
-        }).ToArray();
+        if (!RewardPrices.Usable(book)) book = null;
+        bool backup = rows.Any(r => r.Backup);
+        var runeTime = rows.Select(r => r.RuneStamp).OfType<DateTimeOffset>().FirstOrDefault();
+        bool runes = runeTime != default;
+        bool mixed = rows.Any(r => r.RuneStamp == null && r.Unit > 0);
+        bool oldRunes = runes && DateTimeOffset.UtcNow - runeTime > TimeSpan.FromHours(2);
+        bool old = mixed && (book == null || book.End < Exchange.Boundary) || oldRunes;
+        int known = rows.Count(r => r.Total > 0 && !r.Choice.Uncertain);
         var q = new Quote
         {
-            Name = "Рунотворческие комбинации",
+            Name = "Рунотворческие комбинации", RunePanel = true,
             Rewards = rows,
-            Source = book == null ? "Биржа GGG" : "Биржа GGG   ·   " + book.Period,
-            Foot = "Стоимость наград  ·  средний курс за час",
-            Notice = offline ? "ОФЛАЙН  ·  локальная сводка" : book != null && book.End < Exchange.Boundary ? "РЕЗЕРВ  ·  прошлая сводка" : "",
+            Source = runes ? $"Кэш рун  ·  poe.ninja {runeTime.ToLocalTime():HH:mm}" +
+                (mixed && book != null ? $"   ·   GGG {book.Stamp.ToLocalTime():HH:mm}" : "") :
+                book == null ? "Биржа GGG" :
+                (cached || offline ? "Кэш GGG" : "Биржа GGG") + "   ·   " + book.Period,
+            Foot = "Стоимость наград  ·  без затрат на руны",
+            Notice = offline ? "ОФЛАЙН  ·  локальная сводка" : old ? "РЕЗЕРВ  ·  прошлая сводка" : "",
             Hourly = book != null
         };
-        bool low = rows.Any(r => r.Volume < 10 && !r.Indirect);
-        bool missing = rows.Any(r => r.Unit <= 0 || r.Choice.Count == 0);
-        if (book == null) q.Reason = "Нет сводки биржи. Проверь подключение или выключи офлайн-режим.";
-        else if (missing || rows.Any(r => r.Choice.Uncertain)) q.Reason = "Проверь названия и количество. Для части наград нет точного результата.";
-        else if (book.End < Exchange.Boundary) q.Reason = "Прошлая сводка. За это время цены могли измениться.";
-        else if (rows.Any(r => r.Indirect)) q.Reason = "Звёздочкой отмечен пересчёт через другую валюту. Прямых обменов на хаосы не было.";
-        else if (low) q.Reason = "По одной из наград мало обменов. Перед выбором проверь курс.";
+        if (book == null && !runes) q.Reason = "Нет сводки биржи. Проверь подключение или выключи офлайн-режим.";
+        else if (known < rows.Length) q.Reason = $"Оценено {known} из {rows.Length}. Сверь названия, уровни и количество. Лидер не выбран.";
+        else if (oldRunes || old && (!runes || book == null || Exchange.Boundary - book.End > 3600))
+            q.Reason = "Прошлая сводка. За это время цены могли измениться.";
+        else if (rows.Length == 1) q.Reason = "Прочитана одна награда. Проверь, видны ли остальные строки.";
         else if (rows.Length >= 2)
         {
             var order = rows.Select((r, i) => (r, i)).OrderByDescending(x => x.r.Total).ToArray();
-            double diff = order[0].r.Total - order[1].r.Total;
-            if (diff > order[1].r.Total * .03)
+            var first = order[0];
+            double diff = first.r.Total - order[1].r.Total;
+            bool close = diff <= order[1].r.Total * .03;
+            bool approximate = close || old || rows.Any(r => r.Thin || r.Backup || r.Indirect);
+            if (diff > 1e-8)
             {
-                rows[order[0].i] = order[0].r with { Best = true };
-                q.Details = "Разница с ближайшим вариантом   +" + Price(diff);
+                rows[first.i] = first.r with { Best = !approximate, Tentative = approximate };
+                q.Details = $"◆  Строка {first.i + 1}  ·  " + (close ? "цены почти равны" : "дороже на " + RewardPrices.Format(diff, book));
             }
-            else q.Details = "Стоимость вариантов близкая.";
+            else q.Details = "У нескольких вариантов одинаковая стоимость.";
+            if (approximate)
+                q.Reason = old || backup ? "Есть цены из резерва. Проверь курс перед выбором." :
+                    rows.Any(r => r.Thin) ? "По части наград мало обменов. Цены приблизительные." :
+                    rows.Any(r => r.Indirect) ? "Курсы пересчитаны через другие валюты. Подробности при наведении." :
+                    "Разница меньше 3%. Проверь курс перед выбором.";
+            if (diff > 1e-8 && first.r.Thin)
+            {
+                var liquid = order.Skip(1).FirstOrDefault(p => !p.r.Thin && !p.r.Backup);
+                q.Details = $"◆  Строка {first.i + 1}  ·  мало обменов" +
+                    (first.r.Range == "" ? "" : "  ·  " + first.r.Range);
+                q.Reason = liquid.r == null ? "Мало обменов. Перед выбором проверь курс." :
+                    $"Больше обменов у награды №{liquid.i + 1}  ·  {liquid.r.Display}";
+            }
         }
-        if (rows.Length == 1 && q.Reason == "") q.Reason = "Прочитана одна награда. Проверь, видны ли остальные строки.";
         return q;
     }
 }

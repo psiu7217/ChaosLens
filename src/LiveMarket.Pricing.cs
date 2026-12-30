@@ -168,6 +168,18 @@ public static partial class LiveMarket
                 ? "Два свободных места под крафт. Цены сильно расходятся, сверь лоты на той же базе."
                 : "Учтены два свободных места под крафт. Сверь цену на той же базе.");
         }
+        if (Comparison.DamageRing(target))
+        {
+            // Avoid an interpolated ask in an empty price band. Require at
+            // least three separate sellers clustered just below the split.
+            int i = (int)Math.Floor((rows.Length - 1) * .4);
+            bool gap = i >= 2 && rows[i + 1].Price >= rows[i].Price * 2 &&
+                rows[i].Price <= rows[i - 2].Price * 1.35;
+            bool prefix = Comparison.OpenDamageRing(target);
+            string note = prefix ? "Вероятно, свободен префикс. Сверь цену базы перед продажей." :
+                gap ? "Между группами цен большой разрыв. Ориентир по ближайшей группе." : "";
+            return (gap ? rows[i].Price : typical, note);
+        }
         if (!Comparison.ManaRing(target) || keys.Length < 4 || !keys.Any(k => k.Key == Comparison.Mana) ||
             !keys.Any(k => k.Key == "# to intelligence") || target.Corrupt || target.Fractured || target.Special ||
             target.Unknown.Count > 0 || target.Top.Count > 0 || target.V("extra_sockets") > 0) return (typical, "");

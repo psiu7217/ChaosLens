@@ -30,9 +30,14 @@ if (args.Length == 2 && args[0] == "--runes")
             double scale = h == 0 ? 1 : h / 1440d;
             g.DrawImage(image, 0, 0, (int)(image.Width * scale), (int)(image.Height * scale));
         }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var lines = await RuneReader.Read(sample, CancellationToken.None);
-        Console.WriteLine($"Height {h}  Labels {lines.Count}");
-        foreach (var line in lines) Console.WriteLine(line);
+        long first = clock.ElapsedMilliseconds;
+        var again = await RuneReader.Read(sample, CancellationToken.None);
+        if (!again.SequenceEqual(lines)) throw new Exception("inconsistent OCR replay");
+        int exactCount = lines.Count(l => Runeshapes.Parse(l.Text) is { Tag.Length: > 0, Count: > 0, Uncertain: false });
+        Console.WriteLine($"Height {h}  Labels {lines.Count}, exact {exactCount}, {first} ms, repeat {clock.ElapsedMilliseconds - first} ms");
+        foreach (var line in lines) Console.WriteLine($"  y={line.Band.Top} {line.Text}: {Runeshapes.Parse(line.Text)?.Tag}");
     }
     return;
 }
@@ -222,6 +227,7 @@ Test(snapshotCards.Lots.Length == 4 && snapshotCards.Lots.All(l => l.Chaos is do
 await TradeChecks.Run(ru, weapon, rates, Test);
 ConfidenceChecks.Run(ru, rates, Test);
 await ExchangeChecks.Run(ru, rates, Test);
+RuneChecks.Run(Test);
 await OverlayChecks.Run(Test);
 await ModifierChecks.Run(rates, Test);
 await RareChecks.Run(rates, Test);

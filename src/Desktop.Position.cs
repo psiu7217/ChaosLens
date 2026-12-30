@@ -18,12 +18,32 @@ internal sealed partial class Desktop
 
     void Move(Point location, bool finished)
     {
+        badge.Hide();
         if (!finished) { Place(location.X, location.Y); return; }
         var screen = Forms.Screen.FromHandle(handle);
         var area = screen.WorkingArea;
         var point = Fit(screen, new(screen.DeviceName, location.X - area.Left, location.Y - area.Top));
         options = options with { Position = new(screen.DeviceName, point.X - area.Left, point.Y - area.Top) };
         Store();
+    }
+
+    void PlaceBadge(IntPtr target, Rectangle panel, RewardRow leader)
+    {
+        if (card.Dragging || Windows.GetForegroundWindow() != target) return;
+        var area = Forms.Screen.FromHandle(target).WorkingArea;
+        var bounds = badge.Place(target, panel, leader, area);
+        if (bounds.IsEmpty) return;
+        // Only make room during this scan. Keep the saved card position intact.
+        var p = card.PointToScreen(new(0, 0));
+        var dpi = VisualTreeHelper.GetDpi(card);
+        var current = new Rectangle((int)p.X, (int)p.Y, (int)Math.Ceiling(card.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(card.ActualHeight * dpi.DpiScaleY));
+        if (!bounds.IntersectsWith(current)) return;
+        int right = bounds.Right + 6;
+        if (right + current.Width <= area.Right) Place(right, current.Top);
+        else if (bounds.Bottom + current.Height + 6 <= area.Bottom) Place(current.Left, bounds.Bottom + 6);
+        else if (bounds.Top - current.Height - 6 >= area.Top) Place(current.Left, bounds.Top - current.Height - 6);
+        else badge.Hide();
     }
 
     Point Fit(Forms.Screen screen, CardPosition position)
