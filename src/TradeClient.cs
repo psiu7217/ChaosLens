@@ -306,7 +306,8 @@ public sealed class TradeClient
     {
         if (row["gone"]?.GetValue<bool>() == true || row["item"] is not JsonObject data ||
            row["listing"] is not JsonObject listing || listing["price"] is not JsonObject price) return null;
-        if (data["league"]?.ToString() != League || Clean(data["rarity"]?.ToString() ?? "") != target.Kind ||
+        if (data["league"]?.ToString() != League ||
+           (target.Kind == "gem" ? !RuneGems.Matches(target, data) : Clean(data["rarity"]?.ToString() ?? "") != target.Kind) ||
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;

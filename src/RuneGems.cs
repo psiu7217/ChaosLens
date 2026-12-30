@@ -1,0 +1,119 @@
+using System.Net.Http;
+
+namespace ChaosLens;
+
+// These rewards are already cut. A currency quote for an uncut gem is unrelated.
+internal sealed class RuneGems(TradeClient client, TradeCache cache)
+{
+    internal static readonly RuneGems Default = new(LiveMarket.Default, new(Path.Combine(Home, Slug, "reward-gems.json")));
+    readonly Dictionary<string, DateTimeOffset> misses = new();
+    long nextLookup;
+    const int Batch = 6;
+    internal static Item Target(RuneChoice c) => new()
+    {
+        Kind = "gem", Name = c.Skill, BaseEn = c.Skill, Category = "Active Skill Gem", Level = c.Level
+    };
+
+    internal static JsonObject Query(Item gem) => new()
+    {
+        ["status"] = new JsonObject { ["option"] = "securable" },
+        ["type"] = gem.BaseEn,
+        ["filters"] = new JsonObject
+        {
+            ["type_filters"] = new JsonObject { ["filters"] = new JsonObject
+                { ["quality"] = new JsonObject { ["max"] = 0 } } },
+            ["trade_filters"] = new JsonObject { ["filters"] = new JsonObject
+                { ["collapse"] = new JsonObject { ["option"] = "true" } } },
+            ["misc_filters"] = new JsonObject { ["filters"] = new JsonObject
+            {
+                ["corrupted"] = new JsonObject { ["option"] = "false" },
+                ["gem_level"] = new JsonObject { ["min"] = gem.Level, ["max"] = gem.Level }
+            } }
+        }
+    };
+
+    internal static bool Matches(Item gem, JsonObject data)
+    {
+        if (data["baseType"]?.ToString() != gem.BaseEn || data["sockets"] is JsonArray { Count: > 2 } ||
+            data["properties"] is not JsonArray props) return false;
+        bool found = false;
+        foreach (var prop in props.OfType<JsonObject>())
+        {
+            string? name = prop["name"]?.ToString();
+            if (name is not ("Level" or "Quality")) continue;
+            if (prop["values"] is not JsonArray { Count: > 0 } values ||
+                values[0] is not JsonArray { Count: > 0 } pair) return false;
+            var digits = Regex.Match(pair[0]?.ToString() ?? "", @"^\s*\+?(\d+)\b");
+            if (!int.TryParse(digits.Groups[1].Value, out int value)) return false;
+            if (name == "Quality") { if (value != 0) return false; }
+            else if (value != gem.Level) return false;
+            else found = true;
+        }
+        return found;
+    }
+
+    internal async Task<string> Fill(RewardRow[] rows, ExchangeBook? book, bool offline,
+        Action<string> progress, CancellationToken cancel, Func<Task<Feed?>> rates)
+    {
+        var pending = new List<RuneChoice>();
+        void SetPrice(string tag, double unit, int sellers, DateTimeOffset time, bool saved)
+        {
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var r = rows[i];
+                if (r.Choice.Tag != tag) continue;
+                rows[i] = r with
+                {
+                    Unit = unit, Volume = sellers, Indirect = true, GemCached = saved,
+                    Display = RewardPrices.Format(unit * r.Choice.Count, book),
+                    Note = (saved ? "Кэш Trade 2" : "Trade 2") + $"  ·  {time.ToLocalTime():HH:mm}  ·  продавцов {sellers}\n" +
+                        "Выкуп без качества и осквернения. Продажа не подтверждена."
+                };
+            }
+        }
+        foreach (var c in rows.Select(r => r.Choice).Where(c => c.Skill != "" && !c.Uncertain && c.Count > 0)
+                     .OrderBy(c => c.Band.IsEmpty).DistinctBy(c => c.Tag))
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (cache.Gem(Target(c), now) is { } saved)
+                SetPrice(c.Tag, saved.Value, saved.Sellers, saved.Stamp, true);
+            else lock (misses)
+                if (misses.GetValueOrDefault(c.Tag) <= now) pending.Add(c);
+        }
+        if (pending.Count == 0) return "";
+        if (offline) return "Для свежих цен камней нужен Trade 2.";
+        int limit = Math.Min(Batch, pending.Count);
+        Feed? feed = null;
+        for (int i = 0; i < limit; i++)
+        {
+            progress($"Проверяю камни на Trade 2  ·  {i + 1} из {limit}");
+            if (i == 0) feed = await rates().WaitAsync(cancel);
+            // A scroll can supersede an unfinished scan. Keep the pacing across keypresses.
+            long wait = Interlocked.Read(ref nextLookup) - Environment.TickCount64;
+            if (wait > 0) await Task.Delay(TimeSpan.FromMilliseconds(wait), cancel);
+            cancel.ThrowIfCancellationRequested();
+            var gem = Target(pending[i]);
+            try
+            {
+                Interlocked.Exchange(ref nextLookup, Environment.TickCount64 + 4000);
+                var (page, offers) = await client.Lookup(gem, [], Query(gem), cancel);
+                cancel.ThrowIfCancellationRequested();
+                var now = DateTimeOffset.UtcNow;
+                Quote? quote;
+                try { quote = LiveMarket.Estimate(gem, [], offers, page.Total, feed, now, book); }
+                catch (TradeUnavailable) { quote = null; }
+                if (quote?.Value is > 0)
+                {
+                    cache.Store(gem, quote, now);
+                    SetPrice(pending[i].Tag, quote.Value.Value, quote.Prices.Length, now, false);
+                }
+                else lock (misses) misses[pending[i].Tag] = now.AddMinutes(1);
+            }
+            catch (TradeUnavailable e) { return e.Message; }
+            catch (Exception e) when (!cancel.IsCancellationRequested &&
+                e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
+            { return "Trade 2 временно недоступен."; }
+        }
+        return pending.Count > limit ? "Повтори сканирование для остальных камней." : "";
+    }
+}

@@ -5,11 +5,25 @@ namespace ChaosLens;
 
 public partial class Card
 {
+    internal Action? OnResetPages;
+    void ResetRunes(object sender, RoutedEventArgs e) => OnResetPages?.Invoke();
+
     void ShowRewards(RewardRow[] rewards)
     {
+        int first = Array.FindIndex(rewards, r => !r.Choice.Band.IsEmpty);
+        int last = Array.FindLastIndex(rewards, r => !r.Choice.Band.IsEmpty);
+        bool combined = first >= 0 && (first > 0 || last < rewards.Length - 1);
+        Visible(PageBar, combined);
+        PageText.Text = $"На экране  {first + 1}–{last + 1}  из  {rewards.Length}";
+        int leader = Array.FindIndex(rewards, r => r.Marked);
+        if (leader >= 0) PageText.Text += $"    ◆  №{leader + 1}" + (leader < first ? "  ↑" : leader > last ? "  ↓" : "");
         Rewards.Children.Add(RewardLine(null, 0));
         for (int i = 0; i < rewards.Length; i++)
-            Rewards.Children.Add(RewardLine(rewards[i], i + 1));
+        {
+            var line = RewardLine(rewards[i], i + 1);
+            if (combined && rewards[i].Choice.Band.IsEmpty && !rewards[i].Marked) line.Opacity = .7;
+            Rewards.Children.Add(line);
+        }
     }
 
     static FrameworkElement RewardLine(RewardRow? row, int number)
@@ -52,7 +66,7 @@ public partial class Card
                 (row.Unit > 0 ? Price(row.Unit) + " за шт." + (row.Total > 0 ? "   ·   всего " + Price(row.Total) : "") :
                 choice.Tag == "" ? "Не распознано название." : "Нет точной цены.") +
                 (row.Note == "" ? "" : "\n" + row.Note) +
-                (row.Thin && row.Unit > 0 && !row.Backup ? "\nМало обменов." : "") +
+                (row.Thin && row.Unit > 0 && !row.Backup ? choice.Skill != "" ? "\nМало продавцов." : "\nМало обменов." : "") +
                 (choice.Uncertain || choice.Count <= 0 ? "\nПроверь название и количество." : "");
         }
         return new Border

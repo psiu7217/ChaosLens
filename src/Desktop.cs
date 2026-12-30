@@ -74,6 +74,10 @@ internal sealed partial class Desktop : IDisposable
     int request;
     readonly PriceSession prices = new();
     Quote? last;
+    RuneChoice[] previousPage = [];
+    long pageExpiry;
+    IntPtr pageWindow;
+    System.Drawing.Size pageSize;
     string KeyName => "F" + options.Key;
     public Desktop()
     {
@@ -85,6 +89,13 @@ internal sealed partial class Desktop : IDisposable
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
         card.OnDismiss = Cancel;
         card.OnRefreshPrice = RefreshPrice;
+        card.OnResetPages = () =>
+        {
+            Cancel();
+            previousPage = [];
+            last = null;
+            card.Hide();
+        };
         card.OnMove = Move;
         card.OnResize = FitAtCurrentPosition;
         card.OnCheckUpdates = () => CheckUpdates(true);
@@ -272,12 +283,34 @@ internal sealed partial class Desktop : IDisposable
             var i = description == null ? null : Item.Parse(description);
             capturing = 0;
             bool offline = options.Offline;
+            if (!runes || pageWindow != active || pageSize != panel.Size || Environment.TickCount64 >= pageExpiry)
+                previousPage = [];
+            var previous = previousPage;
+            bool done = false, started = false;
+            void SavePage(Quote page)
+            {
+                if (page.Rewards.Length == 0) return;
+                previousPage = page.Rewards.Select(r => r.Choice).ToArray();
+                pageWindow = active;
+                pageSize = panel.Size;
+                pageExpiry = Environment.TickCount64 + 120_000;
+            }
+            var progress = runes ? new Progress<Quote>(page =>
+            {
+                if (done || mine != request || active != Windows.GetForegroundWindow()) return;
+                started = true;
+                SavePage(page);
+                Show(page, copy);
+                deadline = Environment.TickCount64 + 25_000;
+            }) : null;
             var calculation = prices.Start(description, token =>
-                frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache), offline);
-            if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request)
+                frame != null ? Runeshapes.Scan(frame, offline, token, previous, progress) : Valuation.Check(i!, offline, token, cache: cache), offline);
+            if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request && !started)
                 Show(runes ? new Quote { Name = "Рунотворчество", RunePanel = true, Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.CanSearchTrade ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
             var q = await calculation;
+            done = true;
             if (mine != request || copy && active != Windows.GetForegroundWindow()) return;
+            if (runes) SavePage(q);
             last = q;
             State(q.Reused ? "trade-cache" : q.Rewards.Length > 0 ? "runes" : q.Live ? "trade" : q.Hourly ? "exchange" : q.Value != null ? "snapshot" : "manual");
             Show(q, copy);

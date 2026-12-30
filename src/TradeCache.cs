@@ -63,6 +63,19 @@ public sealed class TradeCache(string file)
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         }
     }
+    internal (DateTimeOffset Stamp, double Value, int Sellers)? Gem(Item it, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            try
+            {
+                if (Load(now).TryGetValue(Key(it), out var e) && now - e.Stamp < TimeSpan.FromMinutes(30))
+                    return (e.Stamp, e.Value, e.Prices.Length);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+            return null;
+        }
+    }
     public Quote? Find(Item it, DateTimeOffset now)
     {
         lock (gate)

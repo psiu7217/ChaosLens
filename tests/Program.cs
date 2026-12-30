@@ -228,6 +228,7 @@ await TradeChecks.Run(ru, weapon, rates, Test);
 ConfidenceChecks.Run(ru, rates, Test);
 await ExchangeChecks.Run(ru, rates, Test);
 RuneChecks.Run(Test);
+await RuneChecks.Gems(Test);
 await OverlayChecks.Run(Test);
 await ModifierChecks.Run(rates, Test);
 await RareChecks.Run(rates, Test);

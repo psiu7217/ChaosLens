@@ -21,7 +21,7 @@ internal static class RewardPrices
     internal static RewardRow For(RuneChoice choice, ExchangeBook? book, ExchangeBook[] history)
     {
         var empty = new RewardRow(choice, 0, false, 0);
-        if (!Usable(book) || book == null || choice.Tag == "") return empty;
+        if (!Usable(book) || book == null || choice.Tag == "" || choice.Skill != "") return empty;
         if (choice.Tag == "chaos") return new(choice, 1, false, double.PositiveInfinity)
             { Display = Format(choice.Count, book), Note = "Сфера хаоса" };
 

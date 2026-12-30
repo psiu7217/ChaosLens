@@ -30,6 +30,8 @@ public partial class Card : Window
     static Brush Ink(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
     public void Paint(Quote q, string key = "F3", bool offline = false)
     {
+        bool continuing = IsVisible && q.Rewards.Length > 0 && current.Rewards.Length == q.Rewards.Length &&
+            current.Rewards.Select(r => r.Choice).SequenceEqual(q.Rewards.Select(r => r.Choice));
         current = q;
         Set(TitleText, q.Name);
         // Keep a short suffix on the same line without shrinking very long names indefinitely.
@@ -53,7 +55,8 @@ public partial class Card : Window
         BaseText.ToolTip = q.Reused ? "Повторная оценка из памяти. Через минуту после проверки F3 снова запросит Trade." : null;
         Set(Notice, q.Notice);
         Visible(Rewards, q.Rewards.Length > 0);
-        BodyScroll.ScrollToTop();
+        if (!continuing) BodyScroll.ScrollToTop();
+        Visible(PageBar, false);
         Rewards.Children.Clear();
         if (q.Rewards.Length > 0) ShowRewards(q.Rewards);
         Set(Amount, q.Headline);

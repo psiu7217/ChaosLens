@@ -2,7 +2,7 @@ namespace ChaosLens;
 
 public static partial class LiveMarket
 {
-    static readonly TradeClient Default = new();
+    internal static readonly TradeClient Default = new();
     public static async Task<Quote> Check(Item target, CancellationToken cancel, TradeClient? client = null, Feed? fixedRates = null)
     {
         var stats = Comparison.ForTrade(target);

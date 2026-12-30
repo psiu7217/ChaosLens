@@ -95,6 +95,34 @@ public static class RuneReader
                 }
             }
         }
+        // On tall cards the icon strip and label can form one continuous
+        // parchment region. Locate dark text near the aligned right edge too.
+        int firstInk = -1, lastInk = -1;
+        int half = Math.Max(6, (int)Math.Round(right * .031));
+        for (int y = h / 14; y <= h; y++)
+        {
+            int ink = 0, light = 0;
+            if (y < h)
+                for (int x = right * 76 / 100; x < right * 99 / 100; x++)
+                {
+                    if (Paper(x, y)) light++;
+                    if (pixels[(y * w + x) * 4 + 1] < (right < 400 ? 110 : 86)) ink++;
+                }
+            if (ink >= Math.Max(2, right * .008) && light > right * .08)
+            {
+                if (firstInk < 0) firstInk = y;
+                lastInk = y;
+            }
+            else if (firstInk >= 0 && (y == h || y - lastInk > Math.Max(1, right * .003)))
+            {
+                int centre = (firstInk + lastInk) / 2;
+                if (lastInk - firstInk >= right * .009 && lastInk - firstInk < right * .05 &&
+                    centre >= half && centre + half < h &&
+                    !bands.Any(b => Math.Abs(b.Top + b.Height / 2 - centre) < right * .047))
+                    bands.Add(new(0, centre - half, right, 2 * half));
+                firstInk = -1;
+            }
+        }
         return bands.OrderBy(b => b.Top).ToList();
     }
 
@@ -144,6 +172,19 @@ public static class RuneReader
     // Only keep successful dictionary matches. The key covers the entire
     // processed name, tier and count. Coordinates always come from this frame.
     static readonly Dictionary<string, string> Known = new();
+    readonly record struct Pass(int Width, int Black, int Gain = 3, double Sharpen = 0, bool Nearest = false);
+    static readonly Pass[] Normal = [new(1550, 52, Nearest: true), new(1060, 80), new(1950, 80), new(1280, 38)];
+    static readonly Pass[] Small = [new(1060, 80), new(1280, 38), new(1550, 52, Nearest: true), new(950, 98),
+        new(1950, 80), new(1210, 62), new(1320, 10, 2, .42), new(1250, 10, 2, .2), new(1230, 0, 2, .35), new(1500, 0, 2)];
+
+    // Sharpen the green channel before interpolation on narrow, antialiased labels.
+    static int Green(byte[] data, int k, int stride, double strength)
+    {
+        int c = data[k];
+        if (strength == 0 || k < stride || k >= data.Length - stride) return c;
+        int detail = 4 * c - data[k - 4] - data[k + 4] - data[k - stride] - data[k + stride];
+        return (int)Math.Clamp(c + strength * detail, 0, 255);
+    }
     public static async Task<List<(string Text, Rectangle Band)>> Read(Bitmap bmp, CancellationToken cancel)
     {
         var data = Pixels(bmp);
@@ -161,8 +202,10 @@ public static class RuneReader
             int bestScore = 0;
             string? fingerprint = null;
             bool hasText = false;
-            foreach (var width in band.Width < 400 ? new[] { 1060, 1280, 1550, 950, 1950, 1210 } : new[] { 1550, 1060, 1950, 1280 })
+            List<RuneChoice> readings = new();
+            foreach (var pass in band.Width < 400 ? Small : Normal)
             {
+                int width = pass.Width;
                 double scale = width / (double)band.Width;
                 int w = (int)((band.Width * .991 - left) * scale) + 40, h = (int)(width * .066) + 32;
                 var text = Enumerable.Repeat((byte)255, w * h).ToArray();
@@ -176,14 +219,16 @@ public static class RuneReader
                         int px = (int)fx;
                         int i = (py * bmp.Width + px) * 4;
                         int bright = (data[i + 2] + data[i + 1]) / 2;
-                        if (width != 1550 && py < bmp.Height - 1 && px < bmp.Width - 1)
+                        if (!pass.Nearest && py < bmp.Height - 1 && px < bmp.Width - 1)
                         {
                             double dx = fx - px, dy = fy - py;
                             int next = i + bmp.Width * 4;
-                            bright = (int)((data[i + 1] * (1 - dx) + data[i + 5] * dx) * (1 - dy) + (data[next + 1] * (1 - dx) + data[next + 5] * dx) * dy);
+                            int stride = bmp.Width * 4;
+                            double top = Green(data, i + 1, stride, pass.Sharpen) * (1 - dx) + Green(data, i + 5, stride, pass.Sharpen) * dx;
+                            double bottom = Green(data, next + 1, stride, pass.Sharpen) * (1 - dx) + Green(data, next + 5, stride, pass.Sharpen) * dx;
+                            bright = (int)(top * (1 - dy) + bottom * dy);
                         }
-                        int floor = width switch { 1550 => 52, 1280 => 38, 950 => 98, 1210 => 62, _ => 80 };
-                        text[y * w + x] = (byte)Math.Clamp((bright - floor) * 3, 0, 255);
+                        text[y * w + x] = (byte)Math.Clamp((bright - pass.Black) * pass.Gain, 0, 255);
                         if (bright < 85 && x > w * .76) rightInk++;
                     }
                 if (rightInk < w * h * .001) break;
@@ -198,18 +243,22 @@ public static class RuneReader
                 var label = await Recognize(engine, text, w, h);
                 var parsed = Runeshapes.Parse(label);
                 if (parsed == null) continue;
+                readings.Add(parsed);
                 int score = (parsed.Tag != "" ? 2 : 0) + (parsed.Count > 0 ? 1 : 0) + (parsed.Uncertain ? 0 : 1);
                 if (score > bestScore) { bestScore = score; best = label; }
-                if (score == 4)
-                {
-                    lock (Known)
-                    {
-                        if (Known.Count >= 128) Known.Remove(Known.Keys.First());
-                        Known[fingerprint] = best;
-                    }
-                    break;
-                }
+                if (score == 4) break;
             }
+            if (bestScore < 4 && Runeshapes.Consensus(readings) is { } consensus)
+            {
+                best = consensus;
+                bestScore = 4;
+            }
+            if (bestScore == 4 && fingerprint != null)
+                lock (Known)
+                {
+                    if (Known.Count >= 128) Known.Remove(Known.Keys.First());
+                    Known[fingerprint] = best;
+                }
             if (hasText) result.Add((best, band));
         }
         return result;

@@ -273,6 +273,24 @@ internal static class OverlayChecks
                 }, "Shift+F3");
                 Save("runeshapes");
                 if (card.Rewards.Children.Count != 3 || card.KeyTip.Text != "Shift+F3") throw new Exception("reward table and shortcut");
+                string[] skillNames = ["Дождь клинков", "Барьерные приспешники", "Электрический барьер", "Пустая оболочка",
+                    "Взрывное преображение", "Осколки анимы"];
+                var choices = skillNames.Select(n => Runeshapes.Parse("Уровень умения 20: " + n)!)
+                    .Append(Runeshapes.Parse("Руна памяти Сакаваля (1)")!).ToArray();
+                var scrolled = Runeshapes.Summary(choices.Select((c, i) => new RewardRow(
+                    i < 3 ? c : c with { Band = new Rectangle(0, i * 30, 520, 20) },
+                    i == 2 ? 3 : 1, true, 10) { Display = i == 2 ? "3 хаоса" : "1 хаос" }).ToArray(),
+                    new(Exchange.Boundary, new()), false, false);
+                scrolled.Notice = "ДЕМО  ·  вымышленные цены";
+                card.Paint(scrolled, "Shift+F3");
+                Save("rune-scroll");
+                if (card.PageBar.Visibility != Visibility.Visible || !card.PageText.Text.Contains("4–7") ||
+                    !card.Summary.Text.Contains("вверх") || card.Rewards.Children.Count != 8) throw new Exception("scrolled range and offscreen leader");
+                int resets = 0;
+                card.OnResetPages = () => resets++;
+                card.ResetPages.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                card.Paint(new Quote { Name = "Обычная вещь" });
+                if (card.PageBar.Visibility != Visibility.Collapsed || resets != 1) throw new Exception("rune reset and gear mode");
                 var badge = new RuneBadge();
                 badge.Hide();
                 var label = RuneBadge.Label(new RewardRow(new RuneChoice("Test", "", 1), 2, false, 1)

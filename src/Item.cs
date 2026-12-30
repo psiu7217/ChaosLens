@@ -4,11 +4,13 @@ public static class Lexicon
 {
     static readonly Dictionary<string, string[]> Names = new(), Mods = new();
     public static IEnumerable<string> ExchangeNames { get; }
+    internal static IEnumerable<string> SkillNames { get; }
     static Lexicon()
     {
         using var s = new GZipStream(typeof(Lexicon).Assembly.GetManifestResourceStream("lexicon")!, CompressionMode.Decompress);
         var data = JsonSerializer.Deserialize<Dictionary<string, string[]>[]>(s)!;
         ExchangeNames = data[0].Where(p => p.Value[2] != "" && p.Value[1] != "QuestItem").Select(p => p.Key).ToArray();
+        SkillNames = data[0].Where(p => p.Value[1] is "Active Skill Gem" or "MetaSkillGem").Select(p => p.Key).ToArray();
         foreach (var (k, v) in data[0]) Names.TryAdd(Clean(k), v);
         foreach (var (k, v) in data[1]) Mods.TryAdd(Clean(k), v);
     }
