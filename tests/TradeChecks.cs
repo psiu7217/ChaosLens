@@ -127,6 +127,21 @@ internal static class TradeChecks
         var only = new Fake((r, n) => n == 1 ? Reply(new { id = "one", result = new[] { "a" }, total = 1 }) : Reply(new { result = new[] { magicListing } }));
         var single = await Valuation.Check(sword, client: new(only), fixedRates: rates);
         test(only.Count == 2 && single.Live && single.Value == null && single.Details.Contains("2.67 c") && single.Trade.EndsWith("/one"), "one seller is evidence not a valuation");
+        var morior = Item.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "morior-ru.txt")));
+        var moriorListing = JsonSerializer.SerializeToNode(Row("a"))!.AsObject();
+        moriorListing["item"] = JsonSerializer.SerializeToNode(new
+        {
+            league = Common.League, rarity = "Unique", name = "Morior Invictus", baseType = "Grand Regalia",
+            ilvl = 84, sockets = new int[4],
+            explicitMods = new[] { "331% increased Armour, Evasion and Energy Shield", "11 Life Regeneration per second per Socket filled",
+                "12% increased Global Armour, Evasion and Energy Shield per Socket filled", "+9% to all Elemental Resistances per Socket filled" }
+        });
+        moriorListing["listing"]!["price"] = JsonSerializer.SerializeToNode(new { type = "~b/o", amount = 20, currency = "divine" });
+        var oneVariant = new Fake((r, n) => n == 1 ? Reply(new { id = "exact", result = new[] { "a" }, total = 1 }) :
+            r.Method == HttpMethod.Get ? Reply(new { result = new[] { moriorListing } }) : throw new Exception("lost exact variant"));
+        var closest = await Valuation.Check(morior, client: new(oneVariant), fixedRates: rates);
+        test(oneVariant.Count == 2 && closest.Live && closest.Value == null && closest.Details.Contains("20 div") &&
+            closest.WiderLink && closest.Strict != "" && closest.Trade.EndsWith("/exact"), "preserve one exact variant and offer a wider link");
         var offlineBase = await Valuation.Check(sword, true, client: new(only), fixedRates: rates);
         test(!offlineBase.Live && offlineBase.Value == null && offlineBase.Trade != "" && only.Count == 2 && !offlineBase.Source.Contains("ninja"), "no rare or currency fallback");
         HttpResponseMessage Offers(HttpRequestMessage req, int n)

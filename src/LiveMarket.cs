@@ -28,7 +28,17 @@ public static class LiveMarket
             if (q.Reason == "") q.Reason = "Сравнение с менее строгими фильтрами. Проверь цену вручную.";
         }
         q.Trade = link;
-        if (target.Kind == "rare" || Comparison.Variant(target))
+        if (Comparison.Variant(target) && page.Broadened == null && q.Value == null)
+        {
+            var wide = Comparison.Query(target, Comparison.Relax(target, stats), live: true, relaxed: true);
+            if (wide != null && !JsonNode.DeepEquals(wide, query))
+            {
+                q.Strict = Comparison.Link(wide);
+                q.WiderLink = true;
+                q.Reason = "Мало близких лотов. «Шире» покажет те же виды бонусов с менее строгими значениями.";
+            }
+        }
+        else if (target.Kind == "rare" || Comparison.Variant(target))
             q.Strict = Comparison.Link(Comparison.Query(target, stats, strict: true, live: true)!);
         return q;
     }

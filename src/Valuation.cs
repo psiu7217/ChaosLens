@@ -2,7 +2,7 @@ namespace ChaosLens;
 
 public class Quote
 {
-    public bool Live, Relaxed;
+    public bool Live, Relaxed, WiderLink;
     public bool Hourly;
     public DateTimeOffset FeedTime;
     public Rate[] Rates = [];

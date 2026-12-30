@@ -16,6 +16,8 @@
 
 Программа рассчитала ориентир 18,4 div по трём продавцам. Разброс велик. Перед продажей стоит проверить все три лота и свежие предложения. Быстрая цена для уникальных предметов отключена.
 
+Через несколько минут при тех же фильтрах остался один лот за 20 div. Причина исчезновения других объявлений неизвестна. В этой ситуации ChaosLens показывает лот без расчётной цены. Кнопка «Шире» открывает варианты с менее строгими значениями свойств.
+
 ## Вытягивающий жезл
 
 [Основной поиск](https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/H4sIAAAAAAAAA5WRy27DIBBFf6VibUU4fjT2rl_RRWRZxGBpVIwpDFEji38P2E3l1InULpBghnvuPCZikaGzpJ7IqBFGRWpiRecMO0lBfELwokWIvSE6JfjLO1OcJLMqiI7TLb-Ee5AozJIAHlEfIOVuYIq13DBQ4c-ZSSei3xCedXoIHhxstAuCnkkrfPKtFl9aQge4i3ZtSgsaTp7lW0pG_4zJyqLKq6qk6QbzHwpNi7KsaFlsKPv9A0rjm9V4lrG1q_fqapgBvNxtJITmZYA8yx-f14P3ISY-HehBKHyIOzZxh4bxZ27dKCXTVtz5oQn9zPQBbPdUaYzTGHtcSed251p5qAl6-JW_ob2_ApIKaKN8AgAA) · [Строгий поиск](https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/H4sIAAAAAAAAA42Sy26DMBBFf6XyOoowr4Ts8hVdRBFy8VCNZB61x1GjyP_eAZSKFFJlgTAzvuf6ergJR4q8E4eb6HrCrhUH4aDyVn0YEGEj6NoD145EvgX99q5aLTajikWn270_lWs0BHZqoOYyfPcGK6TtIChllEX8pEnKey_KeBh8G2RTmWRsptENvqyslXEQNquYJM-KtCjySC4wSfQ6JZJZnhdRni0ocfwPpXfgdbedXiV1pEyJLYEx-AltBUva68lkku_jnZS7ZbJUrlDO4Ty79GkY5ex7trTKIl0f5sylccRoLubXZy9D4Bp8eewbaGkVdzoPf4ZV-plb1Rmj-Ioe_MhynpHeoKueKq31PQ0ZZ9Ix7nhWzWfCGv_07-gQfgAjPGKV0gIAAA) · [Тестовое описание](../tests/wand-ru.txt)

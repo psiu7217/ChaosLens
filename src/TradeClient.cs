@@ -149,7 +149,10 @@ public sealed class TradeClient
             CheckLimit("fetch");
             var page = await Search(query, cancel);
             // Only if there cannot be three distinct sellers. No repeat after a failed request.
-            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase)
+            // One or two exact variants are valuable evidence. A broad first
+            // page can hide both behind cheaper rolls of the same unique.
+            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase &&
+                (page.Ids.Length == 0 || !Comparison.Variant(item)))
             {
                 var fewer = Comparison.Relax(item, stats);
                 var wide = Comparison.Query(item, fewer, live: true, relaxed: true);

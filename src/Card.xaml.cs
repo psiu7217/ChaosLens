@@ -69,8 +69,9 @@ public partial class Card : Window
         Set(Stamp, q.Foot != "" ? q.Foot : "Локальный расчёт  ·  не связано с GGG");
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
-        Exact.Content = q.Keys.Any(k => k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
-        Exact.ToolTip = q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
+        Exact.Content = q.WiderLink ? "Шире  ↗" : q.Keys.Any(k => k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
+        Exact.ToolTip = q.WiderLink ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
+            q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
         Visible(Controls, q.Trade != "" || q.Examples.Length > 0);
         Visible(More, q.Examples.Length > 0);
         Visible(Examples, false); More.Content = q.Live ? "Лоты" : q.Keys.Length == 0 ? "История" : "Аналоги";
