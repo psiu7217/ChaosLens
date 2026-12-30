@@ -136,7 +136,7 @@ public sealed class MarketModel
             .OrderBy(n => n.Distance + .45 * n.Ratio).Take(24).ToArray();
         bool outside = chosen.Select((s, i) => Target(s) > maxima[i] * 1.03).Any(b => b);
         var examples = best.Take(4).Select(n => new ComparableLot(Num(prices[n.Row]) + " ex",
-            keys.Select(s => chosen.Contains(s) ? (double?)Value(n.Row, s.Key) : null).ToArray())).ToArray();
+            keys.Select(s => chosen.Contains(s) ? (double?)Value(n.Row, s.Key) : null).ToArray(), SnapshotEx: prices[n.Row])).ToArray();
         return new(forecast, best.Select(n => (double)prices[n.Row]).Order().ToArray(), chaos, divine, stamp, count, chosen.Length, outside, examples);
     }
 }

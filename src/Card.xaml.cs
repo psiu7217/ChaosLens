@@ -41,7 +41,8 @@ public partial class Card : Window
         Set(SideLabel, q.Quick != null ? "БЫСТРЕЕ" : q.Equivalent != "" ? "ЭКВИВАЛЕНТ" : "");
         Set(Side, q.Quick != null ? q.Offer : q.Equivalent);
         Set(Band, q.Status);
-        Visible(PriceBox, q.Value != null && q.Rates.Length == 0);
+        ShowConfidence(q.Estimate?.Confidence);
+        Visible(PriceBox, q.Estimate != null);
         Visible(ExchangeBox, q.Rates.Length > 0);
         Visible(StackPanelRates, q.Stack > 1);
         StackLabel.Text = "СТОПКА  ×  " + q.Stack;
@@ -78,8 +79,9 @@ public partial class Card : Window
                 Margin = new(0, 0, 6, 5),
                 Padding = new(9, 4, 9, 4),
                 Child = stat,
-                ToolTip = k.Hint ?? (k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
-                    k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label)
+                ToolTip = k.Hint ?? (q.Estimate?.Source == PriceSource.Model ? k.Summary + " · свойство для сравнения со снимком" :
+                    k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
+                    k.TradeId != "" ? k.Label + "   ≥ " + Num(Comparison.Minimum(k, q.Relaxed)) : k.Label)
             });
         }
         Visible(Chips, q.Keys.Length > 0);
@@ -97,10 +99,26 @@ public partial class Card : Window
         DetailRows.Children.Clear();
         SetExpanded(false);
         MoreLabel.Text = q.Lots.Length == 0 ? "История" : q.HasListings ? "Лоты" : "Аналоги";
-        MoreCount.Text = q.DetailCount.ToString();
+        int outside = q.Lots.Count(l => l.Advantage != "");
+        MoreCount.Text = outside > 0 && outside < q.DetailCount ? $"{q.DetailCount - outside} + {outside}" : q.DetailCount.ToString();
         More.Margin = new(q.Trade == "" && q.Strict == "" ? 0 : 7, 0, 0, 0);
         SetPlot(q);
     }
+    void ShowConfidence(Confidence? rating)
+    {
+        Visible(ConfidenceRow, rating != null);
+        ConfidenceRow.ToolTip = rating?.Hint;
+        if (rating == null) { ConfidenceText.Text = ""; return; }
+        var color = Ink(rating.Score switch
+        {
+            >= 90 => "#87E5AE", >= Confidence.High => "#ACDB97",
+            >= 60 => "#F2CE7F", >= 50 => "#F5AB65", >= 35 => "#FF9376", _ => "#FF7974"
+        });
+        ConfidenceText.Text = $"{rating.Label}  ·  {rating.Score}%";
+        ConfidenceText.Foreground = ConfidenceFill.Background = color;
+        ConfidenceScale.ScaleX = rating.Score / 100d;
+    }
+
     static FrameworkElement RewardCell(RewardRow row)
     {
         var choice = row.Choice;

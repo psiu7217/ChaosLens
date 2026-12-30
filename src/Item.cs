@@ -21,6 +21,7 @@ public class Item
     public string Name = "", Base = "", English = "", BaseEn = "", Category = "", Kind = "", Tag = "", Class = "";
     public bool Corrupt, Unid, Fractured, Special, PremiumBase;
     public bool CraftBase, IsWaystone;
+    internal bool CanSearchTrade => !Unid && (Kind is "rare" or "unique" || CraftBase || IsWaystone);
     public readonly List<KeyStat> Affixes = new();
     public bool OpenAffix => CraftBase && Kind == "magic" && Affixes.Count == 1 && Unknown.Count == 0;
     public int Stack = 1, Sockets, Level, Tier;

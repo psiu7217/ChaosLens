@@ -39,9 +39,9 @@ if (args.Length == 2 && args[0] == "--runes")
 if (args.Length == 2 && args[0] is "--trade" or "--trade-strict")
 {
     var it = Item.Parse(File.ReadAllText(args[1]));
-    var stats = Comparison.Select(it, true);
+    var stats = Comparison.ForTrade(it);
     bool strict = args[0] == "--trade-strict";
-    var body = Comparison.Query(it, stats, strict: strict, live: true)!;
+    var body = Comparison.Query(it, stats, strict: strict)!;
     Console.WriteLine(body.ToJsonString());
     var (page, offers) = await new TradeClient().Lookup(it, strict ? [] : stats, body, CancellationToken.None);
     Console.WriteLine("https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(Common.League) + "/" + page.Id);
@@ -85,12 +85,12 @@ if (args.Contains("--grid"))
         foreach (int res in new[] { 15, 25, 35, 55, 75 })
         {
             var boot = Item.Parse($"Item Class: Boots\nRarity: Rare\nSample\nOrnate Greaves\n--------\nArmour: 256\n--------\nItem Level: 78\n--------\n+{hp} to maximum Life\n{move}% increased Movement Speed\n+{res / 2}% to Cold Resistance\n+{res - res / 2}% to Fire Resistance");
-            var q = new Quote { Keys = Comparison.Select(boot) };
-            Valuation.Rare(boot, q, model.Evaluate(boot, q.Keys), feed);
+            var q = new Quote { Keys = Comparison.ForSnapshot(boot) };
+            SnapshotPricing.Rare(boot, q, model.Evaluate(boot, q.Keys), feed);
             grid.Add(q);
         }
-    foreach (var g in grid.GroupBy(q => q.Quick > 0 ? "Quick" : q.Reason)) Console.WriteLine(g.Key + " " + g.Count());
-    foreach (var q in grid.Where(s => s.Quick > 0).Take(5)) Console.WriteLine(string.Join(" ", q.Keys.Select(k => k.Summary)) + " => " + q.Headline + " / " + q.Offer + " " + q.Extra + " " + string.Join(" ", q.Prices.Select(Common.Num)));
+    foreach (var g in grid.GroupBy(q => q.Reason == "" ? "Reference" : q.Reason)) Console.WriteLine(g.Key + " " + g.Count());
+    foreach (var q in grid.Where(s => s.Value > 0).Take(5)) Console.WriteLine(string.Join(" ", q.Keys.Select(k => k.Summary)) + " => " + q.Headline + " " + q.Extra);
     return;
 }
 void Test(bool b, string msg) { if (!b) throw new Exception(msg); checks++; }
@@ -131,7 +131,7 @@ Item Level: 80
 Test(en.Segment == ru.Segment && ru.Segment == "boots_ar_only", "base and defences");
 Test(en.Unknown.Count == 0 && ru.Unknown.Count == 0, "unparsed");
 Test(en.Values.OrderBy(k => k.Key).SequenceEqual(ru.Values.OrderBy(k => k.Key)), "RU/EN parity");
-var keys = Comparison.Select(ru);
+var keys = Comparison.ForSnapshot(ru);
 Test(keys.Length == 4 && keys[0].Roll == 30 && keys[0].Min == 30 && keys[1].Roll == 130 && keys[2].Roll == 21 && keys[3].Roll == 32, "selection");
 var ev = MarketModel.Open(ru.Segment, MarketModel.DefaultFile)!.Evaluate(ru, keys);
 Test(ev.Total == 12142 && ev.Neighbours.Length >= 8 && ev.Covered == 4 && !ev.Outside, "nearby");
@@ -172,7 +172,7 @@ var weapon = Item.Parse("""
 +3 к уровню всех умений атак
 Расколотый предмет
 """);
-Test(Math.Abs(weapon.Physical - 696.42) < .01 && weapon.Fractured && weapon.Crit == 8 && Comparison.Select(weapon)[0].Roll == 3, "DPS & skill");
+Test(Math.Abs(weapon.Physical - 696.42) < .01 && weapon.Fractured && weapon.Crit == 8 && Comparison.ForSnapshot(weapon)[0].Roll == 3, "DPS & skill");
 Test(Math.Abs(weapon.V("dps_physical") - 580.35) < .01, "quality");
 Test(Item.Parse("Редкость: Валюта\nБожественная сфера\n--------\nРазмер стопки: 4/10").Stack == 4, "stack");
 Test(Item.Parse("Редкость: Редкий\nКольцо с топазом\n--------\nНеопознано (Ранг 3)").Unid, "unid");
@@ -182,15 +182,17 @@ Test(!WindowsInput("hello") && !WindowsInput(new string('x', 33000)), "reject in
 bool WindowsInput(string s) { try { Item.Parse(s); return true; } catch (InvalidDataException) { return false; } }
 JsonNode Query(bool strict)
 {
-    var url = Comparison.Trade(ru, keys, strict)!;
+    var links = new Quote();
+    Comparison.AttachTradeLinks(links, ru, Comparison.ForTrade(ru));
+    var url = strict ? links.Strict : links.Trade;
     Test(url.StartsWith("https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/"), "league");
     var b = url.Split('/').Last().Replace('-', '+').Replace('_', '/');
     using var gz = new GZipStream(new MemoryStream(Convert.FromBase64String(b.PadRight((b.Length + 3) / 4 * 4, '='))), CompressionMode.Decompress);
     return JsonNode.Parse(gz)!;
 }
 var broad = Query(false); var exact = Query(true);
-Test(broad["type"] == null && broad["stats"]![0]!["filters"]!.AsArray().Count == 3, "3 broad");
-Test(exact["type"]!.ToString() == "Ornate Greaves" && exact["stats"]![0]!["filters"]!.AsArray().Count == 4, "4 strict");
+Test(broad["type"] == null && broad["stats"]![0]!["filters"]!.AsArray().Count == 5, "all live search stats");
+Test(exact["type"]!.ToString() == "Ornate Greaves" && exact["stats"]![0]!["filters"]!.AsArray().Count == 5, "all strict stats with base");
 Test(!broad.ToJsonString().Contains("Рассветный") && broad["status"]!["option"]!.ToString() == "securable", "no item name in rare link");
 Test(Valuation.Quick(2.67) == 2 && Valuation.Quick(1.95) > 1.5 && Valuation.Quick(3.9) >= 3, "no extreme rounding");
 var rates = new Feed(JsonNode.Parse("""{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20}}}""")!.AsObject(), DateTimeOffset.UtcNow);
@@ -198,9 +200,9 @@ var dense = new Evidence(2.67 * 20, Enumerable.Repeat(2.67 * 20, 14).ToArray(), 
 Quote Sim(Evidence e, Item? other = null, Feed? feed = null)
 {
     var quote = new Quote { Keys = keys };
-    Valuation.Rare(other ?? ru, quote, e, feed ?? rates); return quote;
+    SnapshotPricing.Rare(other ?? ru, quote, e, feed ?? rates); return quote;
 }
-Test(Sim(dense).Quick == 2 && Sim(dense).Headline == "2.67 хаоса", "quick price");
+Test(Sim(dense).Quick == null && Sim(dense).Headline == "2.67 хаоса", "snapshot reference without a live discount");
 Test(Sim(dense with { Neighbours = [.01, .01, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 99999] }).Value > 2.65, "bait resilience");
 Test(Sim(dense with { Neighbours = [20, 40] }).Quick == null, "sparse");
 Test(Sim(dense with { Forecast = 240 }).Quick == null && Sim(dense with { Forecast = 240 }).Value >= 11.9, "disagreement");
@@ -214,7 +216,11 @@ Test(Sim(dense with { Neighbours = [1, 2, 3, 4, 50, 53, 60, 90, 100, 300, 330, 4
 Test(Sim(dense with { Forecast = 400, Neighbours = Enumerable.Repeat(400d, 10).ToArray() }).Quick == null, "expensive");
 Test(Sim(dense with { Neighbours = Enumerable.Repeat(300d, 10).ToArray(), DivineInEx = 300 }).Prices[0] == 20, "currency conversion");
 Test(Sim(dense with { Neighbours = Enumerable.Repeat(63d, 10).ToArray(), ChaosInEx = 21 }).Prices[0] == 3, "chaos conversion");
+var snapshotCards = Sim(ev with { Stamp = DateTimeOffset.UtcNow });
+Test(snapshotCards.Lots.Length == 4 && snapshotCards.Lots.All(l => l.Chaos is double c && snapshotCards.Prices.Contains(c)),
+    "the snapshot table uses the same FX conversion as the chart");
 await TradeChecks.Run(ru, weapon, rates, Test);
+ConfidenceChecks.Run(ru, rates, Test);
 await ExchangeChecks.Run(ru, rates, Test);
 await OverlayChecks.Run(Test);
 await ModifierChecks.Run(rates, Test);

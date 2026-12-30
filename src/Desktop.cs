@@ -263,7 +263,7 @@ internal sealed partial class Desktop : IDisposable
             var calculation = prices.Start(offline ? null : description, token =>
                 frame != null ? Runeshapes.Scan(frame, offline, token) : Valuation.Check(i!, offline, token, cache: cache));
             if (await Task.WhenAny(calculation, Task.Delay(165)) != calculation && mine == request)
-                Show(runes ? new Quote { Name = "Рунотворчество", Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.Kind is "rare" or "unique" || i.CraftBase || i.IsWaystone ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
+                Show(runes ? new Quote { Name = "Рунотворчество", Details = "Сравниваю награды по курсам биржи…" } : new Quote { Name = i!.Name, Details = offline ? "Проверяю локальную базу…" : i.CanSearchTrade ? "Ищу похожие лоты на Trade 2…" : "Проверяю сводку обмена…" }, copy);
             var q = await calculation;
             if (mine != request || copy && active != Windows.GetForegroundWindow()) return;
             last = q;

@@ -20,7 +20,9 @@ public partial class Card
 
     void SetPlot(Quote quote)
     {
-        distribution = PriceDistribution.Create(quote.Prices, quote.Value);
+        var estimate = quote.Estimate;
+        distribution = estimate == null || estimate.Sample.SamePrice ? null :
+            PriceDistribution.Create(estimate.Sample.Copy(), estimate.Chaos);
         series = quote.History;
         hover = null;
         Visible(Plot, distribution != null || series.Length >= 2);
@@ -64,12 +66,13 @@ public partial class Card
             var selected = hover is double x ? d.Nearest(x / w) : null;
             bool atMarker = hover is double mx && (int)(mx / w * PriceDistribution.Slots) == d.Marker;
             if (atMarker && selected?.Index != d.Marker) selected = null;
-            ChartTitle.Text = selected?.Label ?? (atMarker ? "Оценка  " + Price(d.Estimate) : $"Цены аналогов  ·  {d.Count}");
-            ChartLegend.Text = selected == null ? (atMarker ? "В этой группе нет лотов" : "◆  Оценка  " + Num(d.Estimate)) :
+            string caption = current.MarketTotal > d.Count ? $"Продавцов  {d.Count}   ·   найдено {current.MarketTotal:N0}" : $"Цены аналогов  ·  {d.Count}";
+            ChartTitle.Text = selected?.Label ?? (atMarker ? "◆  Ваш предмет" : caption);
+            ChartLegend.Text = selected == null ? (atMarker ? "В этой группе нет лотов" : "◆  Ваш предмет") :
                 $"Лотов  {selected.Count} из {d.Count}   ·   {100d * selected.Count / d.Count:0.#}%";
             PlotLeft.Text = Num(d.Low);
             PlotRight.Text = Num(d.High);
-            PlotCenter.Text = selected == null ? "Цена в хаосах" : $"Оценка  {Price(d.Estimate)}";
+            PlotCenter.Text = "Цена в хаосах";
             double step = w / PriceDistribution.Slots;
             int peak = d.Bins.Max(b => b.Count);
             foreach (var b in d.Bins)

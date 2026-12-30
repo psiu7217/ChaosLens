@@ -10,9 +10,9 @@ internal static class ModifierChecks
         string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, name));
         var wandText = Read("wand-ru.txt");
         var wand = Item.Parse(wandText);
-        var stats = Comparison.Select(wand, true);
-        var query = Comparison.Query(wand, stats, live: true)!;
-        var strict = Comparison.Query(wand, stats, strict: true, live: true)!;
+        var stats = Comparison.ForTrade(wand);
+        var query = Comparison.Query(wand, stats)!;
+        var strict = Comparison.Query(wand, stats, strict: true)!;
         int Level(JsonObject q) => q["filters"]!["type_filters"]!["filters"]!["ilvl"]!["min"]!.GetValue<int>();
         test(wand.Level == 81 && wand.Granted?.Roll == 18 && wand.Unknown.Count == 0, "ilvl separate from character and granted skill");
         test(wand.Granted!.TradeId == "skill.mana_drain" && query.ToString().Contains("skill.mana_drain"), "granted skill filter");
@@ -31,11 +31,11 @@ internal static class ModifierChecks
         test(stats.Where(s => s.Secondary).All(s => !query.ToString().Contains(s.TradeId) && strict.ToString().Contains(s.TradeId)), "strict requires secondary stats");
         test(Comparison.Relax(wand, stats).Any(s => s.Key == Comparison.Decay), "relaxation does not drop decay");
         var noLevel = Item.Parse(wandText.Replace("Уровень предмета: 81", ""));
-        test(noLevel.Level == 0 && Comparison.LevelFloor(noLevel) == 0 && Comparison.Select(noLevel, true).Length == 5, "no inferred level");
+        test(noLevel.Level == 0 && Comparison.LevelFloor(noLevel) == 0 && Comparison.ForTrade(noLevel).Length == 5, "no inferred level");
         var qualified = Item.Parse(wandText.Replace("Уровень предмета:", "Жезл: Уровень предмета:").Replace("32%", "32(31-37)%").Replace("+141", "+141(125-149)"));
         test(qualified.Level == 81 && qualified.V(Comparison.Decay) == 32 && qualified.V(Comparison.Mana) == 141, "expanded RU wand");
         var alternate = Item.Parse("Item Class: Wands\nRarity: Rare\nEagle Branch\nAttuned Wand\n--------\nGrants Skill: Level 18 Mana Drain\nItem Level: 81\n--------\nGain 43 Mana per enemy killed\n+141 to maximum Mana\n+27 to Intelligence\n32% increased Decay inflicted\nGain 23% of Damage as Extra Fire Damage");
-        test(Comparison.Query(alternate, Comparison.Select(alternate, true), live: true)!.ToJsonString() == query.ToJsonString(), "same English query");
+        test(Comparison.Query(alternate, Comparison.ForTrade(alternate))!.ToJsonString() == query.ToJsonString(), "same English query");
         test((await Valuation.Check(wand, offline: true)).Value == null, "no blind fallback on a caster with decay");
         var now = DateTimeOffset.UtcNow;
         JsonObject ListingRow(string rarity, string name, string basis, string[] explicitMods, int level, int sockets = 0) =>
@@ -66,17 +66,17 @@ internal static class ModifierChecks
 
         var moriorText = Read("morior-ru.txt");
         var morior = Item.Parse(moriorText);
-        var mods = Comparison.Select(morior, true);
-        var body = Comparison.Query(morior, mods, live: true)!;
+        var mods = Comparison.ForTrade(morior);
+        var body = Comparison.Query(morior, mods)!;
         test(morior.English == "Morior Invictus" && morior.BaseEn == "Grand Regalia" && morior.Level == 0, "unique name, base, no invented ilvl");
         test(mods.Length == 5 && mods.Count(s => Comparison.PerSocket(s.Key)) == 3 && mods.Single(s => s.Key == Comparison.Defence).Roll == 311, "all socket bonuses and no rune stats");
         test(mods.Select(s => s.Roll).SequenceEqual([11.4, 12, 10, 311, 4]), "decimal regen, defences and sockets");
         test(mods.All(s => s.TradeId.StartsWith('@') || body.ToString().Contains(s.TradeId)) && body.ToString().Contains("rune_sockets"), "variant search");
         var relaxed = Comparison.Relax(morior, mods);
-        test(relaxed.Length == 4 && relaxed.Count(s => Comparison.PerSocket(s.Key)) == 3 && Comparison.Query(morior, relaxed, live: true, relaxed: true) != null, "never widen to other variants");
-        test(Comparison.Query(morior, [], live: true) == null, "no name-only query");
+        test(relaxed.Length == 4 && relaxed.Count(s => Comparison.PerSocket(s.Key)) == 3 && Comparison.Query(morior, relaxed, relaxed: true) != null, "never widen to other variants");
+        test(Comparison.Query(morior, []) == null, "no name-only query");
         var incomplete = Item.Parse(moriorText[..moriorText.LastIndexOf("+10%", StringComparison.Ordinal)]);
-        test(Comparison.Query(incomplete, Comparison.Select(incomplete, true), live: true) == null, "partial variant");
+        test(Comparison.Query(incomplete, Comparison.ForTrade(incomplete)) == null, "partial variant");
         var fallback = await Valuation.Check(morior, offline: true);
         test(fallback.Value == null && !fallback.Source.Contains("ninja") && fallback.Keys.Length == 5 && fallback.Trade != "", "no unique price by name for missing combo");
         string[] properties = ["306% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]", "10.1 Life Regeneration per second per Socket filled",
@@ -91,7 +91,7 @@ internal static class ModifierChecks
         try
         {
             var cache = new TradeCache(cacheFile);
-            cache.Store(morior, new Quote { Live = true, Value = 50, Prices = [40, 50, 60] }, now);
+            cache.Store(morior, new Quote { Live = true, Estimate = new(PriceSource.Trade, 50, new PriceSample([40, 50, 60])) }, now);
             test(cache.Find(morior, now)?.Value == 50 && cache.Find(sameName, now) == null, "cache is specific to the variant");
         }
         finally { if (File.Exists(cacheFile)) File.Delete(cacheFile); }

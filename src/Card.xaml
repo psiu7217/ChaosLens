@@ -194,6 +194,18 @@
                       <TextBlock x:Name="Side" FontSize="22" Margin="0,4,0,0" FontWeight="SemiBold" Foreground="#97D7B3" HorizontalAlignment="Right"/>
                     </StackPanel>
                   </Grid>
+                  <Grid x:Name="ConfidenceRow" Margin="0,6,0,1" Background="Transparent" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Уверенность" FontSize="13" Foreground="#DDCCAF"/>
+                    <Border Background="#463D32" Height="5" CornerRadius="2" Grid.Column="1" Margin="12,0">
+                      <Border x:Name="ConfidenceFill" CornerRadius="2">
+                        <Border.RenderTransform><ScaleTransform x:Name="ConfidenceScale"/></Border.RenderTransform>
+                      </Border>
+                    </Border>
+                    <TextBlock x:Name="ConfidenceText" Grid.Column="2" FontWeight="SemiBold" FontSize="13"/>
+                  </Grid>
                   <TextBlock x:Name="Band" Margin="0,4,0,0" Foreground="#C9B89E" TextWrapping="Wrap"/>
                 </StackPanel>
               </Border>

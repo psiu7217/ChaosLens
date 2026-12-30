@@ -24,12 +24,12 @@ internal static class TradeChecks
     public static async Task Run(Item ru, Item weapon, Feed rates, Action<bool, string> test)
     {
         var now = DateTimeOffset.UtcNow;
-        var keys = Comparison.Select(ru, true);
-        var query = Comparison.Query(ru, keys, live: true)!;
+        var keys = Comparison.ForTrade(ru);
+        var query = Comparison.Query(ru, keys)!;
         test(keys.Length == 5 && keys[1].Roll == 172 && Comparison.Minimum(keys[1]) == 159 && keys.Last().Roll == 21, "live pseudo and fifth");
         test(query["filters"]!["equipment_filters"]!["filters"]!["ar"]!["min"]!.ToString() == "205", "armour included");
-        test(Comparison.Query(weapon, Comparison.Select(weapon, true), live: true)!["filters"]!["equipment_filters"]!["filters"]!["pdps"]!["max"]!.ToString() == "767", "DPS ceiling");
-        Listing Ask(int n, double amount = 2.67, string currency = "chaos") => new($"seller{n}", amount, currency, now, "Ornate Greaves", []);
+        test(Comparison.Query(weapon, Comparison.ForTrade(weapon))!["filters"]!["equipment_filters"]!["filters"]!["pdps"]!["max"]!.ToString() == "767", "DPS ceiling");
+        Listing Ask(int n, double amount = 2.67, string currency = "chaos") => new($"seller{n}", amount, currency, now, "Ornate Greaves", keys.Select(k => k.Roll).ToArray());
         var set = Enumerable.Range(0, 10).Select(n => Ask(n)).ToArray();
         Quote Estimate(IEnumerable<Listing> asks, Feed? feed = null) => LiveMarket.Estimate(ru, keys, asks, 20, feed ?? rates, now);
         bool Reject(IEnumerable<Listing> asks, Feed? feed = null)
@@ -57,7 +57,8 @@ internal static class TradeChecks
                 rarity = "Rare",
                 baseType = "Ornate Greaves",
                 identified = true,
-                explicitMods = new[] { "+130 to maximum [Life]", "+21 to [Strength]", "30% increased Movement Speed" }
+                extended = new { ar = 256 },
+                explicitMods = new[] { "+130 to maximum [Life]", "+21 to [Strength]", "30% increased Movement Speed", "+21% to Chaos Resistance", "+32% to Cold Resistance" }
             },
             listing = new { price = new { type = "~b/o", amount = 2.67, currency = "chaos" }, account = new { name = "seller" + id }, indexed = now }
         };
@@ -79,8 +80,8 @@ internal static class TradeChecks
         test(baseSword.CraftBase && baseSword.Kind == "magic" && baseSword.Base == "Большой меч" && baseSword.BaseEn == "Greatsword", "magic RU suffix");
         test(baseSword.Level == 0 && baseSword.Crit == 11.85 && baseSword.OpenAffix && baseSword.Affixes[0].Roll == 58, "required level distinct, implicit excluded");
         var sword = Item.Parse(swordText.Replace("25% увеличение", "Уровень предмета: 82\n--------\n25% увеличение"));
-        var mods = Comparison.Select(sword, true);
-        var magicQuery = Comparison.Query(sword, mods, live: true)!;
+        var mods = Comparison.ForTrade(sword);
+        var magicQuery = Comparison.Query(sword, mods)!;
         var magicJSON = magicQuery.ToJsonString();
         test(magicQuery["type"]!.ToString() == "Greatsword" && !magicJSON.Contains("небытия") && !magicJSON.Contains("pdps"), "base only, no suffix or DPS");
         test(magicQuery["filters"]!["type_filters"]!["filters"]!["ilvl"]!["min"]!.ToString() == "82" && mods[1].Roll == 82, "item level filter");
@@ -89,9 +90,9 @@ internal static class TradeChecks
         test(advanced.OpenAffix && advanced.Affixes[0].Roll == 58 && advanced.Top.Contains(Crafting.Crit), "advanced RU modifiers");
         var two = Item.Parse("Item Class: Two Hand Swords\nRarity: Magic\nStrong Greatsword of Unmaking\n--------\nItem Level: 78\n--------\n+25 to maximum Life\n58% increased Critical Hit Chance");
         test(two.CraftBase && two.BaseEn == "Greatsword" && !two.OpenAffix && two.Affixes.Count == 2, "prefix and suffix EN");
-        test(!Comparison.Query(two, Comparison.Select(two, true), live: true)!.ToJsonString().Contains("empty_affix"), "no false free slots");
+        test(!Comparison.Query(two, Comparison.ForTrade(two))!.ToJsonString().Contains("empty_affix"), "no false free slots");
         var white = Item.Parse("Item Class: Two Hand Swords\nRarity: Normal\nSuperior Greatsword\n--------\nItem Level: 84\nQuality: +25%");
-        test(white.CraftBase && Comparison.Query(white, Comparison.Select(white, true), live: true)!.ToJsonString().Contains("normal") && !white.OpenAffix, "white base distinct");
+        test(white.CraftBase && Comparison.Query(white, Comparison.ForTrade(white))!.ToJsonString().Contains("normal") && !white.OpenAffix, "white base distinct");
         var bad = Item.Parse("Item Class: Two Hand Swords\nRarity: Magic\nUnknown Item\n--------\nItem Level: 80");
         test(!bad.CraftBase && Comparison.Query(bad, []) == null, "no blind class search");
         var hidden = Item.Parse(swordText + "\nНеопознано");
@@ -175,6 +176,12 @@ internal static class TradeChecks
             test(!File.ReadAllText(file).Contains("seller") && cache.Find(weapon, now.AddMinutes(2)) == null && cache.Find(ru, now.AddHours(13)) == null, "cache expiry and matching");
             var offline = await Valuation.Check(ru, true, client: new(fake), fixedRates: rates, cache: cache);
             test(!offline.Live && offline.Notice.StartsWith("ОФЛАЙН") && offline.Source.Contains("Кэш Trade") && fake.Count == 2, "offline cache");
+            test(offline.Keys.SequenceEqual(quote.Keys) && offline.ItemLevel == ru.Level &&
+                offline.Estimate is { Source: PriceSource.SavedTrade, Confidence: null, Faster: null } &&
+                offline.Value == quote.Value && offline.Prices.SequenceEqual(quote.Prices), "cache keeps price inputs without live ratings");
+            var modelCard = await Valuation.Check(ru, offline: true);
+            test(offline.Trade == Comparison.Link(query) && modelCard.Trade == offline.Trade && modelCard.Strict == offline.Strict &&
+                modelCard.Keys[1].Roll == 130 && offline.Keys[1].Roll == 172, "Trade links keep pseudo life independent of model units");
             var down = new Fake((_, _) => throw new HttpRequestException());
             var backup = await Valuation.Check(ru, client: new(down), fixedRates: rates, cache: cache);
             test(backup.Notice.StartsWith("РЕЗЕРВ") && !backup.Live && backup.Quick == null && backup.Value == 2.67 && down.Count == 1, "network fallback");
@@ -191,7 +198,7 @@ internal static class TradeChecks
             tick = 2_000;
             var again = await Check(boots.Replace("\r", "").Trim());
             test(!fresh.Reused && !fresh.Source.Contains("Кэш") && again.Reused && again.Source.EndsWith(fresh.Source) &&
-                again.Lots.Length == 5 && again.Trade == fresh.Trade && again.Quick == fresh.Quick &&
+                again.Lots.Length == 10 && again.Trade == fresh.Trade && again.Quick == fresh.Quick &&
                 again.Prices.SequenceEqual(fresh.Prices) && repeated.Count == 2, "second F3 keeps full card without another search or fetch");
             var changed = await Check(boots.Replace("+130(", "+131("));
             test(!changed.Reused && repeated.Count == 4, "modified roll starts a new lookup");

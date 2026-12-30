@@ -182,7 +182,7 @@ public sealed class TradeClient
                 (page.Ids.Length == 0 || !Comparison.Variant(item)))
             {
                 var fewer = Comparison.Relax(item, stats);
-                var wide = Comparison.Query(item, fewer, live: true, relaxed: true);
+                var wide = Comparison.Query(item, fewer, relaxed: true);
                 var next = resume.GetValueOrDefault("search") - clock();
                 if (wide != null && !JsonNode.DeepEquals(wide, query) && next.TotalSeconds <= 2.1 &&
                    resume.GetValueOrDefault("all") <= clock())

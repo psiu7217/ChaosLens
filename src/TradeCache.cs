@@ -44,18 +44,19 @@ public sealed class TradeCache(string file)
         if (!File.Exists(file) || new FileInfo(file).Length > 1_000_000) return new();
         var rows = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(file));
         return rows?.Where(x => x.Value is { Value: > 0, Prices.Length: >= 3 and <= 10 } e &&
-            e.Stamp <= now && now - e.Stamp < TimeSpan.FromHours(12) && e.Prices.All(p => p > 0))
+            e.Stamp <= now && now - e.Stamp < TimeSpan.FromHours(12) && e.Prices.All(p => p > 0 && double.IsFinite(p)) &&
+            e.Value >= e.Prices.Min() && e.Value <= e.Prices.Max())
             .OrderByDescending(x => x.Value.Stamp).Take(200).ToDictionary() ?? new();
     }
     public void Store(Item it, Quote q, DateTimeOffset now)
     {
-        if (!q.Live || q.Relaxed || q.Value is not > 0 || q.Prices.Length < 3) return;
+        if (!q.Live || q.Relaxed || q.Estimate is not { Source: PriceSource.Trade, Chaos: > 0, Sample.Count: >= 3 } price) return;
         lock (gate)
         {
             try
             {
                 var rows = Load(now);
-                rows[Key(it)] = new(now, q.Value.Value, q.Prices);
+                rows[Key(it)] = new(now, price.Chaos, price.Sample.Copy());
                 Save(file, JsonSerializer.Serialize(rows.OrderByDescending(x => x.Value.Stamp).Take(200).ToDictionary()));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
@@ -68,21 +69,22 @@ public sealed class TradeCache(string file)
             try
             {
                 if (!Load(now).TryGetValue(Key(it), out var e)) return null;
-                var keys = Comparison.Select(it, true);
-                return new Quote
+                var keys = Comparison.ForTrade(it);
+                var quote = new Quote
                 {
                     Name = it.Name,
                     Base = Comparison.Caption(it),
-                    Keys = it.IsWaystone ? keys : [],
+                    Keys = keys,
+                    ItemLevel = it.Level,
                     Source = "Кэш Trade",
-                    Value = e.Value,
-                    Prices = e.Prices,
+                    Estimate = new(PriceSource.SavedTrade, e.Value, new PriceSample(e.Prices)),
                     Status = "Прошлая проверка   " + e.Stamp.ToLocalTime().ToString("dd.MM · HH:mm"),
                     Details = "Продавцов в прошлом расчёте   " + e.Prices.Length,
                     Reason = "Рынок мог измениться. Перед продажей проверь свежие лоты.",
-                    Trade = Comparison.Query(it, keys, live: true) is { } query ? Comparison.Link(query) : "",
                     Foot = "Сохранённая оценка  ·  цены объявлений"
                 };
+                Comparison.AttachTradeLinks(quote, it, keys);
+                return quote;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
         }

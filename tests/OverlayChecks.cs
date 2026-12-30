@@ -106,13 +106,16 @@ internal static class OverlayChecks
                 void Save(string name) => card.RenderFile(Path.Combine(folder, name + ".png"));
                 card.Paint(Card.Example());
                 Save("example");
+                if (card.ChartLegend.Text.Contains("2.67") || card.Band.Visibility != Visibility.Collapsed ||
+                    card.ConfidenceRow.Visibility != Visibility.Visible || !card.ConfidenceText.Text.Contains("Высокая"))
+                    throw new Exception("duplicate estimate or missing rating");
                 void Expand() => card.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Expand();
                 Save("example-lots");
                 Expand();
                 card.InspectChart(card.Chart.ActualWidth * .5);
                 Save("example-hover");
-                if (!card.ChartLegend.Text.Contains("из 12")) throw new Exception("no histogram detail");
+                if (!card.ChartLegend.Text.Contains("из 10")) throw new Exception("no histogram detail");
                 card.InspectChart(null);
                 if (card.TitleText.FontFamily.Source != "Segoe UI" || card.Amount.FontFamily.Source != "Segoe UI" ||
                     card.Side.FontFamily.Source != "Segoe UI") throw new Exception("inconsistent card font");
@@ -121,7 +124,7 @@ internal static class OverlayChecks
                 card.OnUpdate = () => installs++;
                 card.CheckButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (checks != 1 || installs != 0 || card.Pinned) throw new Exception("check must not install or pin");
-                var newer = new Version(1, 7, 0);
+                var newer = new Version(1, 8, 0);
                 card.SetUpdate(newer, -1, "Проверяю обновления на GitHub…", checking: true);
                 if (card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Visible ||
                     card.UpdateButton.Visibility != Visibility.Collapsed) throw new Exception("check in progress");
@@ -140,7 +143,26 @@ internal static class OverlayChecks
                     throw new Exception("update progress");
                 card.SetUpdate(null, -1);
                 if (!card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Collapsed) throw new Exception("reset check");
+                card.Paint(ConfidenceChecks.Example());
+                Save("confidence");
+                if (card.Plot.Visibility != Visibility.Collapsed || card.Amount.Text != "0.0427 хаоса" ||
+                    card.Side.Text != "1 ex" || card.ConfidenceScale.ScaleX != .94 ||
+                    !card.ConfidenceText.Text.Contains("94%") || !card.Summary.Text.Contains("8 продавцов") ||
+                    !card.ConfidenceRow.ToolTip.ToString()!.Contains("100%")) throw new Exception("flat market card");
+                Expand();
+                Save("confidence-lots");
+                if (card.DetailRows.Children.Count != 10 || card.MoreCount.Text != "8")
+                    throw new Exception("all eight priced sellers must appear in the table");
+                card.Paint(ConfidenceChecks.Example(count: 5));
+                Save("confidence-medium");
+                if (!card.ConfidenceText.Text.Contains("Средняя")) throw new Exception("medium confidence");
+                card.Paint(ConfidenceChecks.Example(wide: true));
+                Save("confidence-low");
+                if (card.Plot.Visibility != Visibility.Visible || !card.ConfidenceText.Text.Contains("Низкая"))
+                    throw new Exception("low confidence card");
                 card.Paint(CurrencyQuote());
+                if (card.ConfidenceRow.Visibility == Visibility.Visible || card.ConfidenceRow.ToolTip != null ||
+                    card.PriceBox.Visibility == Visibility.Visible) throw new Exception("rating leaked to currency");
                 Save("currency");
                 card.InspectChart(card.Chart.ActualWidth - 1);
                 Save("currency-hover");
@@ -194,7 +216,7 @@ internal static class OverlayChecks
                 var morior = Item.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "morior-ru.txt")));
                 card.Paint(new Quote
                 {
-                    Name = morior.Name, Base = morior.Base, Live = true, Source = "Демо", Keys = Comparison.Select(morior, true),
+                    Name = morior.Name, Base = morior.Base, Live = true, Source = "Демо", Keys = Comparison.ForTrade(morior),
                     Lots = [new("20 div", [11.4,12,10,311,4], "4 мин", 84), new("25 div", [12,12,9,305,4], "1 ч", 79)]
                 });
                 Expand();

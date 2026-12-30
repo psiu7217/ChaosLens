@@ -13,7 +13,10 @@ public static partial class Comparison
 {
     public const string Life = "# to maximum life", Speed = "#% increased movement speed", Chaos = "#% to chaos resistance",
         Attack = "#% increased attack speed", Spirit = "# to spirit", Rarity = "#% increased rarity of items found";
-    public static KeyStat[] Select(Item it, bool live = false)
+    public static KeyStat[] ForTrade(Item item) => Select(item, live: true);
+    public static KeyStat[] ForSnapshot(Item item) => Select(item, live: false);
+
+    static KeyStat[] Select(Item it, bool live)
     {
         if (it.IsWaystone) return Waystones.Keys(it);
         if (it.CraftBase) return Crafting.Keys(it);
@@ -136,7 +139,7 @@ public static partial class Comparison
             "# to strength" or "# to dexterity" or "# to intelligence" => Math.Ceiling(s.Roll * .85),
             _ => Math.Ceiling(s.Roll * .92)
         };
-    public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool live = false, bool relaxed = false)
+    public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool relaxed = false)
     {
         if (it.IsWaystone) return Waystones.Query(it, keys);
         string cat = it.Category switch
@@ -179,23 +182,23 @@ public static partial class Comparison
         if (it.OpenAffix) stats.Add(new { id = "pseudo.pseudo_number_of_empty_affix_mods", value = new { min = 1 }, disabled = false });
         int level = LevelFloor(it, strict);
         if (level > 0) types["ilvl"] = new { min = level };
-        var required = keys.Where(s => s.TradeId != "" && (!s.Secondary || strict)).Take(live || it.CraftBase || unique ? 5 : strict ? 4 : 3).ToArray();
+        var required = keys.Where(s => s.TradeId != "" && (!s.Secondary || strict)).Take(5).ToArray();
         // Anonymous Trade rejects the sixth stat. The exact caster base and item
         // level still constrain the built-in skill when all five rolls are used.
         if (it.Granted is { } granted && BaseMatters(it) && required.Count(s => !s.TradeId.StartsWith('@')) < 5)
             stats.Add(new { id = granted.TradeId, value = new { min = granted.Roll }, disabled = false });
         foreach (var s in required)
         {
-            double min = live ? Minimum(s, relaxed) : strict ? Math.Max(s.Min, Math.Floor(s.Roll * .94)) : s.Min;
-            if (live && strict && !s.Exact) min = Math.Max(min, Math.Floor(s.Roll * .96));
+            double min = Minimum(s, relaxed);
+            if (strict && !s.Exact) min = Math.Max(min, Math.Floor(s.Roll * .96));
             object range = new { min };
             // Stronger weapons can cost many times more even on the first price page.
-            if (live && s.Key.StartsWith("dps_")) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
+            if (s.Key.StartsWith("dps_")) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
             if (s.TradeId is "@ilvl" or "@quality") types[s.TradeId[1..]] = range;
             else if (s.TradeId.StartsWith('@')) equipment[s.TradeId[1..]] = range;
             else stats.Add(new { id = s.TradeId, value = range, disabled = false });
         }
-        if (live && !unique && !it.CraftBase && cat.StartsWith("armour."))
+        if (!unique && !it.CraftBase && cat.StartsWith("armour."))
         {
             foreach (var (id, roll) in new[] { ("ar", it.Armour), ("ev", it.Evasion), ("es", it.Shield) })
                 if (roll > 0) equipment.TryAdd(id, new { min = Math.Ceiling(roll * (relaxed ? .65 : .8)) });
@@ -213,11 +216,18 @@ public static partial class Comparison
         });
         return q;
     }
-    public static string? Trade(Item it, KeyStat[] keys, bool strict = false)
+    // Buttons on offline cards must reproduce the same trade filters as F3.
+    // Features of the historical model can have different units (e.g. raw life).
+    internal static void AttachTradeLinks(Quote quote, Item item, KeyStat[] liveKeys)
     {
-        var q = Query(it, keys, strict);
-        return q == null ? null : Link(q);
+        quote.Trade = Query(item, liveKeys) is { } main ? Link(main) : "";
+        quote.Strict = HasStrictSearch(item) && Query(item, liveKeys, strict: true) is { } strict
+            ? Link(strict) : "";
+        if (quote.Strict == quote.Trade) quote.Strict = "";
     }
+
+    internal static bool HasStrictSearch(Item item) => item.Kind == "rare" && !item.IsWaystone || Variant(item);
+
     public static string Link(JsonObject q)
     {
         using var buffer = new MemoryStream();

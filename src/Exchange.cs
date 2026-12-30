@@ -198,7 +198,7 @@ public static class Exchange
             Source = "Биржа GGG   ·   " + book.Period,
             Rates = rates,
             Stack = it.Stack,
-            Value = it.Tag == "chaos" ? 1 : rates.FirstOrDefault(r => r.Id == "chaos")?.Amount,
+            ExchangeValue = it.Tag == "chaos" ? 1 : rates.FirstOrDefault(r => r.Id == "chaos")?.Amount,
             Details = Inverse(it.Tag, rates),
             Extra = "Обменяли за час   " + Rate.Format(real.Sum(r => r.Units)) + " шт. в показанных парах",
             Foot = "GGG  ·  средний курс сделок за час",

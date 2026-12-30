@@ -16,7 +16,9 @@ public partial class Card
     {
         Visible(Examples, open);
         Chevron.RenderTransform = new RotateTransform(open ? 180 : 0);
-        More.ToolTip = open ? "Свернуть таблицу" : "Показать таблицу";
+        int outside = current.Lots.Count(l => l.Advantage != "");
+        More.ToolTip = open ? "Свернуть таблицу" : outside == 0 ? "Показать таблицу" :
+            $"Близких лотов — {current.Lots.Length - outside}. Вне оценки — {outside}.";
         if (open) More.BorderBrush = Ink("#D7AB69");
         else More.ClearValue(BorderBrushProperty);
     }
@@ -48,7 +50,7 @@ public partial class Card
         {
             "Здоровье" or "Здоровье ∑" => "Жизнь",
             "Мана ∑" => "Мана",
-            "Стихии ∑" => "Стихии",
+            "Стихии ∑" => count >= 5 ? "Стих." : "Стихии",
             "К шансу крита" => "Крит",
             "Мана за убийство" => "За уб.",
             "Разложение" => "Разл.",

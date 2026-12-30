@@ -19,6 +19,7 @@ public static class Common
 {
     public const string League = "Conquerors of Wraeclast";
     public const string Slug = "conquerors-of-wraeclast";
+    internal static string LocalStamp(DateTimeOffset time) => time.ToLocalTime().ToString("dd.MM · HH:mm");
     public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChaosLens");
     public static string Num(double n) => n is > 0 and < 0.1 ? n.ToString(n < .001 ? "0.#######" : "0.####", CultureInfo.InvariantCulture) : n.ToString("0.##", CultureInfo.InvariantCulture);
     public static string Price(double n)

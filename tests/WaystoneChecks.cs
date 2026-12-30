@@ -59,7 +59,7 @@ internal static class WaystoneChecks
     internal static Quote Example()
     {
         var item = Item.Parse(Description);
-        var keys = Comparison.Select(item, true);
+        var keys = Comparison.ForTrade(item);
         var listings = new[] { 15, 19, 25, 25, 25, 25, 25, 25 }
             .Select((price, n) => TradeClient.Parse(Row(n + 1, penetration: 12 + n % 3), item, keys)! with { Amount = price });
         var feed = new Feed(JsonNode.Parse("{\"core\":{\"primary\":\"divine\",\"rates\":{\"exalted\":500,\"chaos\":20}}}")!.AsObject(), DateTimeOffset.UtcNow);
@@ -74,8 +74,8 @@ internal static class WaystoneChecks
     {
         string raw = Description.Replace("\r", "");
         var item = Item.Parse(raw);
-        var keys = Comparison.Select(item, true);
-        var query = Comparison.Query(item, keys, live: true)!;
+        var keys = Comparison.ForTrade(item);
+        var query = Comparison.Query(item, keys)!;
         test(item.IsWaystone && item is { Kind: "magic", Tier: 15, Level: 82, BaseEn: "Waystone (Tier 15)" }
             && !item.CraftBase && item.V("monster_level") == 79 && item.Unknown.Count == 0, "waystone tier separate from monster and item level");
         test(keys.Length == 5 && keys.Select(s => s.Roll).SequenceEqual([16d, 7, 35, 1, 14]) && keys[3].PresenceOnly, "waystone yields and two modifiers");
@@ -104,9 +104,9 @@ internal static class WaystoneChecks
             Area has patches of Shocked Ground
             Monster Damage Penetrates 14(12-14)% Elemental Resistances
             """);
-        test(JsonNode.DeepEquals(query, Comparison.Query(english, Comparison.Select(english, true), live: true)), "same waystone search in English");
+        test(JsonNode.DeepEquals(query, Comparison.Query(english, Comparison.ForTrade(english))), "same waystone search in English");
         var noLevel = Item.Parse(raw.Replace("Уровень предмета: 82", ""));
-        test(Comparison.Query(noLevel, Comparison.Select(noLevel, true), live: true)!["filters"]!["type_filters"]!["filters"]!["ilvl"] == null,
+        test(Comparison.Query(noLevel, Comparison.ForTrade(noLevel))!["filters"]!["type_filters"]!["filters"]!["ilvl"] == null,
             "no inferred level 79 or 82");
         var market = new Market();
         var client = new TradeClient(market);
@@ -132,11 +132,11 @@ internal static class WaystoneChecks
         }
         var normal = Item.Parse("Item Class: Waystones\nRarity: Normal\nWaystone\n--------\nWaystone Tier: 16\nRevives Available: 5");
         test(normal.IsWaystone && normal.BaseEn == "Waystone (Tier 16)" &&
-            Comparison.Query(normal, Comparison.Select(normal), live: true)!["type"]!.ToString() == normal.BaseEn, "normal stone separate tier line");
+            Comparison.Query(normal, Comparison.ForTrade(normal))!["type"]!.ToString() == normal.BaseEn, "normal stone separate tier line");
         var rare = Item.Parse(raw.Replace("Волшебный", "Редкий").Replace("Пробивающий Путевой камень (Ур. 15) шока", "Вихрь\nПутевой камень (Ур. 15)")
             .Replace("Редкость предметов: +16%", "Редкость предметов: +16%\nРедкость монстров: +18%"));
-        var rareKeys = Comparison.Select(rare, true);
-        var rareQuery = Comparison.Query(rare, rareKeys, live: true)!;
+        var rareKeys = Comparison.ForTrade(rare);
+        var rareQuery = Comparison.Query(rare, rareKeys)!;
         test(rareQuery["filters"]!["map_filters"]!["filters"]!["map_rare_monsters"]!["min"]!.ToString() == "17"
             && rareQuery["stats"]![0]!["filters"]!.AsArray().Count == 0 && TradeClient.Parse(Row(1, kind:"Rare"), rare, rareKeys) != null,
             "rare stone prioritizes rewards");
@@ -152,7 +152,7 @@ internal static class WaystoneChecks
             Task<Quote> Check() => session.Start(raw, token => Valuation.Check(item, false, token, client, rates, cache));
             var first = await Check();
             var again = await Check();
-            test(first.Live && first.Value > 0 && first.Lots.Length == 5 && first.Trade.EndsWith("/waystones") &&
+            test(first.Live && first.Value > 0 && first.Lots.Length == 8 && first.Trade.EndsWith("/waystones") &&
                 first.Strict == "" && again.Reused && market.Count == 2, "F3 waystone live lookup, table, repeat");
             var offline = await Valuation.Check(item, true, client:client, fixedRates:rates, cache:cache);
             test(!offline.Live && offline.Value == first.Value && offline.Keys.Length == 5 && market.Count == 2, "waystone offline cache");

@@ -64,6 +64,16 @@ internal static class ExchangeChecks
         var now = DateTimeOffset.UtcNow;
         var offers = Enumerable.Range(1, 4).Select(n => new Listing(n.ToString(), 1, "divine", now, "Ornate Greaves", []));
         test(LiveMarket.Estimate(boots, [], offers, 4, feed, now, book).Value == 15, "gear uses same chaos exchange");
+        var current = new TradeRates(feed, book, now);
+        test(current.InChaos("exalted") == book.Ratio("exalted", "chaos") &&
+            current.InChaos(lvl19.Tag) == gem19.Value && current.Caption.Contains("пересчёт"),
+            "trade and exchange share direct and indirect GGG pairs");
+        test(current.InChaos("missing") == 0 && !current.Caption.Contains("ninja"), "absent rates are never assumed");
+        var stale = new TradeRates(feed, book with { End = end - 3600 }, now);
+        test(stale.InChaos("divine") == 20 && !stale.Caption.Contains("GGG") && stale.Caption.Contains("poe.ninja"),
+            "a stale hourly book does not receive credit for the conversion");
+        test(new TradeRates(feed with { Stamp = now.AddHours(1) }, null, now).InChaos("divine") == 0,
+            "future conversion rates rejected");
         var saga = Runeshapes.Parse("Сага Утреда (1)")!;
         var greater = Runeshapes.Parse("Большая сфера хаоса (3)")!;
         test(saga.Tag == "uhtreds-saga" && saga.Count == 1 && greater.Tag == "greater-chaos-orb" && greater.Count == 3, "RU reward labels");

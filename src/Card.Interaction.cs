@@ -7,19 +7,23 @@ namespace ChaosLens;
 
 public partial class Card
 {
-    internal static Quote Example() => new()
+    internal static Quote Example()
     {
-        Name = "Огненный след", Base = "Украшенные поножи", Source = "Пример",
-        Notice = "ДЕМО  ·  вымышленные цены", Value = 2.67, Quick = 2,
-        ItemLevel = 81,
-        Keys = [new("life", "Здоровье", 115, 0, ""), new("mana", "Мана", 152, 0, ""), new("speed", "Скорость %", 30, 0, "")],
-        Lots = [new("2 c", [112,152,30], "19 ч", 81), new("2.15 c", [119,155,30], "15 ч", 80),
-            new("2.45 c", [116,168,30], "13 ч", 82), new("2.55 c", [115,141,30], "1 ч", 78), new("2.67 c", [117,152,30], "14 ч", 79)],
-        Prices = [2, 2.15, 2.45, 2.55, 2.67, 2.67, 2.67, 2.75, 2.8, 3, 3.25, 3.5],
-        Details = "Перетащи окно за заголовок. Позиция сохранится.",
-        Extra = "Наведи мышь на график или открой «Лоты», чтобы сравнить свойства.",
-        Foot = "Демонстрация  ·  для оценки наведи на предмет"
-    };
+        var item = new Item { Name = "Огненный след", Base = "Украшенные поножи", Kind = "rare", Level = 81 };
+        KeyStat[] keys = [new("life", "Здоровье", 115, 0, ""), new("mana", "Мана", 152, 0, ""), new("speed", "Скорость %", 30, 0, "")];
+        double[] prices = [2, 2.15, 2.45, 2.67, 2.67, 2.67, 2.75, 2.8, 3.1, 3.3];
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var rows = prices.Select((price, i) => new Listing($"demo{i}", price, "chaos", now.AddHours(-2 * i - 1),
+            item.Base, [112 + i, 152 + i % 4, 30]) { Level = 79 + i % 4 });
+        var feed = new Feed(JsonNode.Parse("""{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20}}}""")!.AsObject(), now);
+        var q = LiveMarket.Estimate(item, keys, rows, prices.Length, feed, now);
+        q.Source = "Пример";
+        q.Notice = "ДЕМО  ·  вымышленные цены";
+        q.Details = "Перетащи окно за заголовок. Позиция сохранится.";
+        q.Extra = "Наведи мышь на график или открой «Лоты», чтобы сравнить свойства.";
+        q.Foot = "Демонстрация  ·  для оценки наведи на предмет";
+        return q;
+    }
 
     internal Action<Point, bool>? OnMove;
     internal Action? OnCheckUpdates;
