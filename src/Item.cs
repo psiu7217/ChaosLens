@@ -15,9 +15,15 @@ public static class Lexicon
     public static string[] Item(string name) => Names.GetValueOrDefault(Clean(name)) ?? [name, "", "", ""];
     public static string[]? Match(string template, Item? item = null)
     {
-        string? scope = item?.ArmourPiece == true ? "armour" :
-            item is { Weapon: true } or { Caster: true } ? "weapon" : null;
-        if (scope != null && Mods.TryGetValue(scope + "|" + template, out var local)) return local;
+        if (item != null)
+        {
+            string[]? For(string scope) => Mods.GetValueOrDefault(scope + "|" + template);
+            if (item.BaseEn == "Overseer Tablet" && For("overseer tablet") is { } tablet) return tablet;
+            if (For(Clean(item.Category)) is { } specific) return specific;
+            if (item.ArmourPiece && For("armour") is { } armour) return armour;
+            if ((item.Weapon || item.Caster) && For("weapon") is { } weapon) return weapon;
+            if (item.Kind == "unique" && For("unique") is { } unique) return unique;
+        }
         return Mods.GetValueOrDefault(template);
     }
 }
@@ -37,6 +43,7 @@ public class Item
     public readonly Dictionary<string, double> Explicit = new();
     internal int ExplicitLines;
     public KeyStat? Granted;
+    internal bool UsesCharges => Category is "Flask" or "Charm";
     public bool Caster => Category is "Wand" or "Staff" or "Sceptre";
     internal bool ArmourPiece => Category is "Helmet" or "Body Armour" or "Boots" or "Gloves" or
         "Shield" or "Targe" or "CrestShield" or "Buckler" or "Focus";
@@ -65,7 +72,7 @@ public class Item
             };
         }
     }
-    public bool Weapon => Category is "Bow" or "Crossbow" or "Warstaff" or "Dagger" or "Talisman" or "Spear" or "TrapTool" || Category.Contains("Hand ");
+    public bool Weapon => Category is "Bow" or "Crossbow" or "Warstaff" or "Dagger" or "Talisman" or "Spear" or "TrapTool" or "Flail" || Category.Contains("Hand ");
     static readonly Regex Numbers = new(@"\d+(?:[.,]\d+)?");
     static readonly Regex Ranges = new(@"\(\s*[+-]?\d+(?:[.,]\d+)?\s*[-–]\s*[+-]?\d+(?:[.,]\d+)?\s*\)");
     static readonly Regex Tags = new(@"\s*\((?:augmented|implicit|собственное|enchant|rune|руна|fractured|crafted|desecrated|mutated|scourge|corrupted|unveiled|suffix|prefix)\)", RegexOptions.IgnoreCase);
@@ -75,6 +82,12 @@ public class Item
         "амулеты" or "amulets" => "Amulet",
         "пояса" or "belts" => "Belt",
         "флакон" or "флаконы" or "флаконы жизни" or "флаконы маны" or "flask" or "flasks" or "life flasks" or "mana flasks" => "Flask",
+        "оберег" or "обереги" or "charm" or "charms" => "Charm",
+        "реликвии" or "relics" or "sanctum relics" => "Relic",
+        "плитки" or "tablets" => "TowerAugment",
+        "одноручные топоры" or "one hand axes" => "One Hand Axe",
+        "двуручные топоры" or "two hand axes" => "Two Hand Axe",
+        "гасила" or "flails" => "Flail",
         "сапоги" or "boots" => "Boots",
         "перчатки" or "gloves" => "Gloves",
         "шлемы" or "helmets" => "Helmet",
@@ -124,6 +137,10 @@ public class Item
         if (it.Kind == "unique" && name[3] != "" && it.Category == "") it.Category = Lexicon.Item(name[3])[1];
         it.PremiumBase = Regex.IsMatch(it.BaseEn, @"^(Breach|Prismatic|Runeforged|Runemastered|Unset|Stellar|Kalandra|Golden|Solar|Lunar|Amethyst|Gold (Ring|Amulet)|Cultist)\b", RegexOptions.IgnoreCase);
         bool inMods = false, top = false, implicitMod = false, fracturedMod = false, socketMod = false;
+        // A charm's built-in effect can be numeric (e.g. a resistance). In a
+        // standard item copy this section precedes the separate item level.
+        bool charmHeader = it.Category == "Charm" && lines.Any(s =>
+            Regex.IsMatch(s, @"^(?:Item Level|Уровень предмета):", RegexOptions.IgnoreCase));
         foreach (var line in lines.Skip(r + header.Length + 1))
         {
             var l = Clean(line);
@@ -143,7 +160,14 @@ public class Item
             if (l is "fractured item" or "расколотый предмет") { it.Fractured = true; continue; }
             if (l is "mirrored" or "отражено" or "освящено" or "sanctified" or "desecrated" || l.Contains("unrevealed") || l.Contains("нераскрыт")) it.Special = true;
             if (it.Category == "Shield" && l is "дарует умение: поднять щит" or "grants skill: raise shield") continue;
-            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre|ростовой щит|tower shield|лук|bow|двуручная булава|two hand mace|флакон|flask|life flask|mana flask|шлем эзомитского происхождения|ezomyte helmet):\s*(?=уровень предмета:|item level:)", "");
+            // Advanced tooltips prefix the item level with a localized subtype.
+            if (!l.StartsWith("note:") && !l.StartsWith("примечание:") && !l.StartsWith("заметка:"))
+                l = Regex.Replace(l, @"^[\p{L} '-]{1,64}:\s*(?=уровень предмета:|item level:)", "");
+            if (it.CraftBase && it.Category == "TowerAugment" && Crafting.TabletUses(l) is int uses)
+            {
+                it.Values[Crafting.Uses] = uses;
+                continue;
+            }
             var parts = l.Split(':', 2);
             if (parts.Length == 2)
             {
@@ -190,14 +214,13 @@ public class Item
             }
             if (it.CraftBase)
             {
-                // Flask recovery and current charges are tooltip properties. The
-                // Russian charge regeneration suffix also contains a colon.
-                if (it.Category == "Flask" && (l.StartsWith("щелкните пкм") ||
-                    Regex.IsMatch(l, @"^(?:восстанавливает .+ за |расходует \d+ из |recovers .+ over |consumes \d+ of |currently (?:has|holds) )"))) continue;
+                if (charmHeader && !inMods || it.UsesCharges && Crafting.ChargeProperty(l)) continue;
+                // Russian recovery, relic and tablet rolls can contain a colon.
+                bool property = parts.Length == 2 && !(it.UsesCharges && parts[0] == "получает зарядов в секунду") &&
+                    it.Category is not ("Relic" or "TowerAugment");
                 if (it.Kind == "normal" || implicitMod || l.Contains("(implicit)") || l.Contains("(rune)") ||
                    l.Contains("(enchant)") || l.Contains("(собственное)") || l.Contains("(руна)") ||
-                   (parts.Length == 2 && !(it.Category == "Flask" && parts[0] == "получает зарядов в секунду")) ||
-                   l.StartsWith("требуется") || l.StartsWith("requires") ||
+                   property || l.StartsWith("требуется") || l.StartsWith("requires") ||
                    l.StartsWith("дважды щелкните") || l.StartsWith("right click")) continue;
                 if (!inMods && !Numbers.IsMatch(l)) continue;
             }
@@ -227,7 +250,8 @@ public class Item
                 continue;
             }
             if (!implicitMod && !socketMod && !l.Contains("(implicit)") && !l.Contains("(rune)") &&
-                !l.Contains("(enchant)") && !l.Contains("(руна)") && !l.Contains("(собственное)") && matched[1].StartsWith("explicit."))
+                !l.Contains("(enchant)") && !l.Contains("(руна)") && !l.Contains("(собственное)") &&
+                (matched[1].StartsWith("explicit.") || it.Category == "Relic" && matched[1].StartsWith("sanctum.")))
             {
                 it.ExplicitLines++;
                 if (numbers.Length > 0) it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;

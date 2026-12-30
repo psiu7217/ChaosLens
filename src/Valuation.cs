@@ -12,6 +12,7 @@ public static class Valuation
     public static async Task<Quote> Check(Item i, bool offline = false, CancellationToken cancel = default, TradeClient? client = null, Feed? fixedRates = null, TradeCache? cache = null)
     {
         cancel.ThrowIfCancellationRequested();
+        if (Crafting.MissingProperties(i) is { } incomplete) return incomplete;
         if (i.IsWaystone && i.Tier <= 0)
             return new Quote { Name = i.Name, Reason = "Не удалось определить тир путевого камня. Скопируй полное описание." };
         if (i.IsWaystone && !i.Unid && i.Kind != "normal" && Waystones.Keys(i).Length == 0)

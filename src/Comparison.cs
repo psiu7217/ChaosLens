@@ -203,8 +203,9 @@ public static partial class Comparison
             double min = Minimum(s, relaxed);
             if (strict && !s.Exact && !s.Combined) min = Math.Max(min, Math.Floor(s.Roll * .96));
             object range = new { min };
-            // Stronger weapons can cost many times more even on the first price page.
-            if (s.SearchCeiling is double max) range = new { min, max };
+            // Trade stores charge savings as negative consumption.
+            if (s.Key == Crafting.ReducedCost) range = new { max = -min };
+            else if (s.SearchCeiling is double max) range = new { min, max };
             else if (s.Key.StartsWith("dps_") && !ByDamage(keys)) range = new { min, max = Math.Ceiling(s.Roll * (relaxed ? 1.15 : 1.10)) };
             if (s.TradeId is "@ilvl" or "@quality") types[s.TradeId[1..]] = range;
             else if (s.TradeId.StartsWith('@')) equipment[s.TradeId[1..]] = range;

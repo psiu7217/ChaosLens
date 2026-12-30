@@ -50,6 +50,10 @@ public static partial class Comparison
             // Deidbell's 10% corpse explosion is fixed. Compare the four
             // variable rolls, including both warcry modifiers.
             if (deidbell && key == "warcries explode corpses dealing #% of their life as physical damage" && value == 10) continue;
+            // These fixed bonuses do not distinguish two pairs of Legionstride.
+            if (it.English == "Legionstride" && (key, value) is
+                ("#% to block chance", 10) or ("#% increased block chance while sprinting", 100) or
+                ("#% increased movement speed while sprinting", 20)) continue;
             var known = ranked.FirstOrDefault(k => k.Key == key);
             if (Variant(it) && !PerSocket(key) && key != Defence) continue;
             if (!PerSocket(key) && (key.Contains("reduced") || key.Contains("less ") || key.Contains("damage taken") ||
@@ -57,6 +61,9 @@ public static partial class Comparison
             string label = key switch
             {
                 Defence => "Защита %",
+                "# to armour" => "К броне",
+                "# to stun threshold" => "Порог оглушения",
+                "#% to block chance" => "Шанс блока %",
                 "#% increased armour" => "Броня %",
                 "#% increased evasion rating" => "Уклонение %",
                 "#% increased block chance" => "Шанс блока %",

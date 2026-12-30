@@ -8,7 +8,7 @@ internal sealed class PriceSession(Func<long>? clock = null)
 {
     const long LifetimeMs = 60_000;
     const int Capacity = 64;
-    // Refilling a flask changes the clipboard text without changing its market filters.
+    // Refilling a flask or charm changes its text, not its market filters.
     static readonly Regex ChargeCount = new(@"^(?:Содержит зарядов: *\d+|Currently (?:has|holds) \d+ Charges)\.? *$",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
     readonly Func<long> now = clock ?? (() => Environment.TickCount64);

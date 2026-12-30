@@ -8,7 +8,7 @@ using ChaosLens;
 
 internal static class TradeChecks
 {
-    sealed class Fake(Func<HttpRequestMessage, int, HttpResponseMessage> respond) : HttpMessageHandler
+    internal sealed class Fake(Func<HttpRequestMessage, int, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public int Count;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken cancel)
@@ -17,7 +17,7 @@ internal static class TradeChecks
             return Task.FromResult(respond(req, ++Count));
         }
     }
-    static HttpResponseMessage Reply(object data) => new(HttpStatusCode.OK)
+    internal static HttpResponseMessage Reply(object data) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonSerializer.Serialize(data), Encoding.UTF8, "application/json")
     };
@@ -93,6 +93,7 @@ internal static class TradeChecks
     public static async Task Run(Item ru, Item weapon, Feed rates, Action<bool, string> test)
     {
         await CheckFlasks(rates, test);
+        await EquipmentChecks.Run(rates, test);
         var now = DateTimeOffset.UtcNow;
         var keys = Comparison.ForTrade(ru);
         var query = Comparison.Query(ru, keys)!;

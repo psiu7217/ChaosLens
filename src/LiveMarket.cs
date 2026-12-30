@@ -18,6 +18,8 @@ public static partial class LiveMarket
         if (page.Ids.Length == 0) throw new TradeUnavailable("На Trade нет совпадений") { SearchUrl = link };
         if (target.IsWaystone && offers.Count == 0)
             throw new TradeUnavailable("В первых лотах нет близких камней") { SearchUrl = link };
+        if (Crafting.VerifyRolls(target) && offers.Count == 0)
+            throw new TradeUnavailable("Свойства лотов не совпали") { SearchUrl = link };
         var rates = await ratesTask.WaitAsync(timeout.Token);
         Quote q;
         try

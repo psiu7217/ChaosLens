@@ -17,8 +17,8 @@ for lang in ("ru", "en"):
         category = row.get("craftable", {}).get("category", "")
         items.setdefault(name, [eng, category, row.get("tradeTag",""), row.get('unique',{}).get("base","")])
     for row in lines("stats", lang):
-        # A local defence/weapon roll and a global bonus can have identical
-        # text. Preserve EE2's category-specific choice alongside the default.
+        # A template can use different Trade IDs on different bases. Preserve
+        # EE2's selectors rather than keeping only the last ID in the list.
         resolve = row.get("resolve", {})
         tests = (resolve.get("test") or []) if resolve.get("strat") == "select" else []
         stats = row.get("stats", [row])
@@ -26,18 +26,26 @@ for lang in ("ru", "en"):
             stat = stats[index]
             ids = (stat.get("trade") or {}).get("ids") or {}
             ref = stat.get("ref","").lower()
-            if not ref or not any(k in ids for k in ("explicit","implicit","crafted","desecrated","fractured","rune","skill")):
+            if not ref or not any(k in ids for k in ("explicit","implicit","crafted","desecrated","fractured","rune","skill","sanctum")):
                 continue
             for match in stat.get('matchers',[]):
                 key = match.get("string","").strip().lower().replace("ё","е")
-                if not key or match.get("negate") or "\n" in key:
+                if not key or "\n" in key:
                     continue
+                if match.get("negate"):
+                    if ref == "#% increased charges per use" and ids.get("explicit"):
+                        mods.setdefault(key, ["#% reduced charges per use", ids["explicit"][0]])
+                    continue
+                if ids.get("sanctum"):
+                    mods.setdefault("relic|" + key, [ref, ids["sanctum"][0]])
+                    if not ids.get("explicit"):
+                        continue
                 entry = [ref, (ids.get("explicit") or ids.get("skill") or [""])[0]]
                 mods.setdefault(key, entry)
-                if index < len(tests) and tests[index] in ("ARMOUR", "WEAPON") and ids.get("explicit"):
+                if index < len(tests) and tests[index] and ids.get("explicit"):
                     mods.setdefault(tests[index].lower() + "|" + key, entry)
 for key in list(mods):
-    if mods[key][0] == "#% increased rarity of items found in map" and "мап" not in key and "карт" not in key and "map" not in key:
+    if "|" not in key and mods[key][0] == "#% increased rarity of items found in map" and "мап" not in key and "карт" not in key and "map" not in key:
         mods[key] = ["#% increased rarity of items found","explicit.stat_3917489142"]
 data = json.dumps([items, mods], separators=(',',':'), ensure_ascii=False).encode()
 (Path(__file__).resolve().parents[1]/"data/lexicon.gz").write_bytes(gzip.compress(data, mtime=0))

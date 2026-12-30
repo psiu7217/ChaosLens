@@ -214,10 +214,14 @@ public sealed class TradeClient
         if (stats.Length == 0 && !target.IsWaystone) return [];
         // Trade descriptions carry formatting links such as [Resistances|Cold Resistance].
         var lines = new List<string>();
+        int? uses = null;
         foreach (var key in new[] { "explicitMods", "implicitMods", "runeMods", "fracturedMods", "desecratedMods", "craftedMods", "enchantMods" })
         {
-            if ((target.CraftBase || target.IsWaystone || target.Kind == "unique") && key is "implicitMods" or "runeMods" or "enchantMods") continue;
             if (data[key] is not JsonArray mods) continue;
+            if (key == "implicitMods" && target.Category == "TowerAugment")
+                foreach (var mod in mods)
+                    uses ??= Crafting.TabletUses((mod is JsonObject ? mod["description"] : mod)?.ToString() ?? "");
+            if ((target.CraftBase || target.IsWaystone || target.Kind == "unique") && key is "implicitMods" or "runeMods" or "enchantMods") continue;
             foreach (var mod in mods)
             {
                 var text = mod is JsonObject ? mod["description"]?.ToString() : mod?.ToString();
@@ -279,6 +283,12 @@ public sealed class TradeClient
                 continue;
             }
             if (stat.TradeId == "@ilvl") { values[j] = Feed.Read(data["ilvl"]); continue; }
+            if (stat.Key == Crafting.Uses)
+            {
+                if (uses != stat.Roll) return null;
+                values[j] = stat.Roll;
+                continue;
+            }
             if (stat.TradeId == "@rune_sockets" && data["sockets"] is JsonArray sockets) { values[j] = sockets.Count; continue; }
             values[j] = stat.TradeId.StartsWith('@') ? Feed.Read(extended?[stat.TradeId[1..]]) : Comparison.TradeValue(other, stat);
             if (values[j] == 0 && stat.TradeId.StartsWith('@'))
@@ -287,7 +297,7 @@ public sealed class TradeClient
                 if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if ((byDamage || stat.TradeId == "@quality") &&
+            if ((byDamage || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
         return values;

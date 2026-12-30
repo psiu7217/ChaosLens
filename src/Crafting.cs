@@ -8,7 +8,37 @@ public static class Crafting
         "One Hand Mace" or "Two Hand Mace" or "Bow" or "Crossbow" or "Warstaff" or "Dagger" or
         "Spear" or "TrapTool" or "Talisman" or "Staff" or "Wand" or "Sceptre" or "Quiver" or
         "Boots" or "Gloves" or "Helmet" or "Body Armour" or "Shield" or "Targe" or "CrestShield" or
-        "Buckler" or "Focus" or "Ring" or "Belt" or "Amulet" or "Jewel" or "Flask";
+        "Buckler" or "Focus" or "Ring" or "Belt" or "Amulet" or "Jewel" or "Flask" or "Charm" or
+        "One Hand Axe" or "Two Hand Axe" or "Flail" or "Relic" or "TowerAugment";
+
+    internal const string Uses = "tablet_uses", ReducedCost = "#% reduced charges per use";
+    internal static int? TabletUses(string line)
+    {
+        var m = Regex.Match(line, @"(?:^|\n)\s*(?:осталось зарядов\s*[-–:]\s*(?<n>[0-9]{1,3})|(?<n>[0-9]{1,3}) uses? remaining)\b", RegexOptions.IgnoreCase);
+        return m.Success ? int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture) : null;
+    }
+
+    internal static bool VerifyRolls(Item item) =>
+        item.CraftBase && (item.UsesCharges || item.Category is "Relic" or "TowerAugment");
+
+    internal static Quote? MissingProperties(Item it)
+    {
+        if (it.Unid || !VerifyRolls(it)) return null;
+        if (it.Category == "TowerAugment" && it.V(Uses) <= 0)
+            return new Quote { Name = it.Name, Reason = "Не удалось прочитать остаток зарядов плитки. Скопируй полное описание." };
+        if (it.Kind != "magic" || it.Affixes.Count > 0) return null;
+        return new Quote
+        {
+            Name = it.Name, Base = it.Base, Reason = "Не удалось прочитать свойства. Сверь лоты вручную.",
+            Trade = Comparison.Query(it, Keys(it)) is { } manual ? Comparison.Link(manual) : ""
+        };
+    }
+
+    internal static bool ChargeProperty(string line) =>
+        line.StartsWith("щелкните пкм") || line.StartsWith("используется") || line.StartsWith("used when ") ||
+        line.StartsWith("used automatically") || line.StartsWith("activates when ") ||
+        line is "на вашу скорость не влияют замедления" or "your speed is unaffected by slows" ||
+        Regex.IsMatch(line, @"^(?:длится \d|lasts \d|восстанавливает .+ за |расходует \d+ из |recovers .+ over |consumes \d+ of |currently (?:has|holds) )");
 
     public static string? FindBase(string title, string category, bool magic)
     {
@@ -34,7 +64,7 @@ public static class Crafting
     public const string Crit = "#% increased critical hit chance";
     public static KeyStat? Affix(Item it, string key, string trade, double roll, string text, bool fractured)
     {
-        if (!trade.StartsWith("explicit.") || roll <= 0) return null;
+        if (!trade.StartsWith(it.Category == "Relic" ? "sanctum." : "explicit.") || roll <= 0) return null;
         if (fractured) { it.Fractured = true; trade = trade.Replace("explicit.", "fractured."); }
         string label = key switch
         {
@@ -54,6 +84,20 @@ public static class Crafting
             "# to dexterity" => "Ловкость",
             "#% increased cast speed" => "Скорость чар %",
             "gains # charges per second" => "Зарядов/сек",
+            "#% increased duration" => "Длительность %",
+            "#% increased maximum charges" => "Макс. заряды %",
+            ReducedCost => "Экономия %",
+            "recover # life when used" => "Здоровье",
+            "recover # mana when used" => "Мана",
+            "also grants # guard" => "Оборона",
+            "gain # sacred water at the start of the trial" => "Вода на старте",
+            "#% increased maximum honour" => "Макс. честь %",
+            "#% to honour resistance" => "Защита чести %",
+            "#% increased quantity of relics dropped by monsters" => "Реликвии %",
+            "the merchant has an additional choice" => "Товары",
+            "#% increased gold found in map" => "Золото %",
+            "#% increased rarity of items found in map" => "Редкость %",
+            "#% increased effectiveness of rare breach monsters in map" => "Эфф. Разлома %",
             "#% increased charges gained" => "К зарядам %",
             "#% increased amount recovered" => "Объём восст. %",
             "#% increased recovery rate" => "Темп восст. %",
@@ -69,20 +113,29 @@ public static class Crafting
     {
         var keys = item.Affixes.Take(2).ToList();
         if (item.Level > 0) keys.Add(new("item_level", "Ур. предмета", item.Level, 100, "@ilvl", true));
-        if (item.Quality > 20 || item.Category == "Flask" && item.Quality > 0)
+        if (item.Quality > 20 || item.UsesCharges && item.Quality > 0)
             keys.Add(new("quality", "Качество %", item.Quality, 100, "@quality", true));
+        if (item.Category == "TowerAugment" && item.V(Uses) > 0)
+            keys.Add(new(Uses, "Зарядов", item.V(Uses), 100, "pseudo.pseudo_number_of_uses_remaining", true)
+            { SearchCeiling = item.V(Uses), Hint = "Сравниваем плитки с тем же числом оставшихся применений." });
         if (item.V("extra_sockets") > 0) keys.Add(new("extra_sockets", "Гнёзда", item.Sockets, 100, "@rune_sockets", true));
         return keys.ToArray();
     }
-    public static string BaseLine(Item it) => it.Kind != "normal" ? it.Base :
-        it.Category == "Flask" ? "Обычный флакон" : "Обычная база";
+    public static string BaseLine(Item it) => it.Kind != "normal" ? it.Base : it.Category switch
+    {
+        "Flask" => "Обычный флакон",
+        "Charm" => "Обычный оберег",
+        "TowerAugment" => "Обычная плитка",
+        "Relic" => "Обычная реликвия",
+        _ => "Обычная база"
+    };
     internal static string Caution(Item it, KeyStat[] stats, Offer[] rows)
     {
         if (it.Kind == "magic" && it.Affixes.Count == 0) return "Только цена базы. Свойства не распознаны, проверь их отдельно.";
         if (it.Unknown.Count > 0 || it.Affixes.Count > 2) return "Часть свойств вне сравнения. Проверь свободные места под крафт.";
         if (it.Level == 0) return "Уровень предмета неизвестен. База высокого уровня может стоить заметно дороже.";
         if (it.Fractured || it.Special || it.Corrupt) return "Особая база. Сверь раскол, осквернение и пригодность для крафта.";
-        if (it.Category == "Flask" && it.Kind == "normal" && it.Quality > 0)
+        if (it.UsesCharges && it.Kind == "normal" && it.Quality > 0)
         {
             int quality = Array.FindIndex(stats, k => k.TradeId == "@quality");
             if (quality >= 0)
@@ -92,6 +145,10 @@ public static class Crafting
                     $"С таким же уровнем и качеством в выборке — {same} из {rows.Length}. Сравни цены в «Лотах».";
             }
         }
+        if (it.Category == "Charm" && it.Kind == "normal")
+            return $"Та же база, уровень предмета от {it.Level}. Текущий запас зарядов не учитывается.";
+        if (it.Category == "TowerAugment")
+            return "В расчёте только плитки с тем же числом оставшихся применений.";
         if (it.OpenAffix) return "Сравнение с базами, где свободно место под ещё одно свойство. Перед продажей сверь лоты.";
         return "Цена базы для крафта. Проверь уровень и свойства перед продажей.";
     }
