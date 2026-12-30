@@ -1,5 +1,9 @@
 namespace ChaosLens;
 
+// Keep columns separate until they are drawn. Never put seller identifiers in the card.
+public sealed record ComparableLot(string Price, double?[] Rolls, string? Age = null, int Level = 0,
+    string Base = "", string Advantage = "", double? Chaos = null);
+
 public class Quote
 {
     public bool Live, Relaxed, WiderLink;
@@ -14,7 +18,12 @@ public class Quote
     public KeyStat[] Keys = [];
     public double[] Prices = [];
     public RateSample[] History = [];
-    public string[] Examples = [];
+    public int ItemLevel;
+    public ComparableLot[] Lots = [];
+    public (string Date, double Price)[] Daily = [];
+    public (string Period, Rate[] Rates)[] Hours = [];
+    public int DetailCount => Lots.Length + Daily.Length + Hours.Length;
+    public bool HasListings => Lots.FirstOrDefault()?.Age != null;
     public bool Caution => Reason != "";
     public string Headline => Rates.Length > 0 ? string.Join("  ·  ", Rates.Select(r => Rate.Format(r.Amount) + " " + r.Label)) :
         Value is > 0 ? Price(Value.Value) : "Проверить вручную";
@@ -178,7 +187,7 @@ public static class Valuation
         q.Value = price;
         if (feed.Json["core"]?["primary"]?.ToString() == "divine" && raw >= 1 && row["id"]?.ToString() != "divine")
             q.Equivalent = Num(raw) + " div";
-        q.Examples = Feeds.History(cat, row);
+        q.Daily = Feeds.History(cat, row);
         var line = row["sparkLine"] ?? row["sparkline"];
         double change = Feed.Read(line?["totalChange"]);
         string trend = line == null ? "" : "   ·   тренд " + (change > 0 ? "+" : "") + Num(change) + "%";
@@ -203,7 +212,7 @@ public static class Valuation
             double volume = Feed.Read(row["volumePrimaryValue"]);
             q.Details = Exchange.Inverse(id, q.Rates);
             q.Extra = trend.Trim(' ', '·');
-            if (id == "chaos") q.Examples = [];
+            if (id == "chaos") q.Daily = [];
             if (volume < 10) q.Reason = "Малый объём обмена. Проверь встречные заявки.";
             else if (Math.Abs(change) >= 30) q.Reason = "Курс заметно изменился. Проверь стакан обмена.";
         }
@@ -228,7 +237,7 @@ public static class Valuation
             return x / ex;
         }
         var a = e.Neighbours.Select(ConvertAsk).Order().ToArray();
-        q.Prices = a; q.Examples = e.Examples;
+        q.Prices = a; q.Lots = e.Lots;
         q.Source = "Редкая · предложения"; q.Status = "Ориентир";
         q.Foot = "StashSage  ·  " + Age(e.Stamp) + "   /   " + (recent ? "курс poe.ninja" : "курс снимка");
         q.Details = a.Length > 0 ? $"Аналоги  {a.Length} из {e.Total:N0}    ·    медиана {Price(Quant(a, .5))}" : "Нет близких аналогов";
@@ -250,7 +259,7 @@ public static class Valuation
         q.Equivalent = recent && value >= rates!.Chaos ? Num(value / rates.Chaos) + " div" : Num(value * ex) + " ex";
         var age = DateTimeOffset.UtcNow - e.Stamp;
         if (a.Length >= 4) q.Status = $"Половина лотов   {Num(lo)} – {Price(hi)}";
-        if (age.TotalDays > 10 || age.TotalMinutes < -30) { q.Reason = "Нужна свежая база. Обнови через меню в трее."; q.Value = null; q.Details = q.Extra = ""; q.Prices = []; q.Examples = []; return; }
+        if (age.TotalDays > 10 || age.TotalMinutes < -30) { q.Reason = "Нужна свежая база. Обнови через меню в трее."; q.Value = null; q.Details = q.Extra = ""; q.Prices = []; q.Lots = []; return; }
         string risk =
             i.Corrupt || i.Fractured || i.Special ? "Особые свойства, раскол или осквернение. Сравни отдельно." :
             i.PremiumBase || i.V("extra_sockets") > 0 ? "Сама база или лишнее гнездо могут стоить дороже." :

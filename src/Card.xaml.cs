@@ -9,6 +9,7 @@ public partial class Card : Window
 {
     Quote current = new();
     public Action? OnDismiss;
+    internal Action? OnResize;
     public Card()
     {
         InitializeComponent();
@@ -50,14 +51,27 @@ public partial class Card : Window
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
-            var s = new TextBlock { Text = (k.Secondary ? "◇ " : "") + k.Summary, FontSize = 13, Foreground = Ink(k.Secondary ? "#B7D7CA" : "#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var stat = new DockPanel();
+            var number = new TextBlock
+            {
+                Text = RollText(k, k.Roll), FontWeight = FontWeights.SemiBold,
+                Foreground = Ink(k.Secondary ? "#A1DABF" : "#FFDE9F"), Margin = new(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(number, Dock.Right);
+            stat.Children.Add(number);
+            stat.Children.Add(new TextBlock
+            {
+                Text = (k.Secondary ? "◇ " : "") + k.Label.TrimEnd('%', ' '), FontSize = 13,
+                Foreground = Ink(k.Secondary ? "#B7D7CA" : "#DAC9B2"), VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
             Chips.Children.Add(new Border
             {
                 Background = Ink("#24201D"),
                 BorderBrush = Ink("#413526"), BorderThickness = new(1),
                 Margin = new(0, 0, 6, 5),
-                Padding = new(9, 5, 6, 5),
-                Child = s,
+                Padding = new(9, 4, 9, 4),
+                Child = stat,
                 ToolTip = k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
                     k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label
             });
@@ -72,14 +86,13 @@ public partial class Card : Window
         Exact.Content = q.WiderLink ? "Шире  ↗" : q.Keys.Any(k => k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
         Exact.ToolTip = q.WiderLink ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
             q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
-        Visible(Controls, q.Trade != "" || q.Examples.Length > 0);
-        Visible(More, q.Examples.Length > 0);
-        Visible(Examples, false); More.Content = q.Live ? "Лоты" : q.Keys.Length == 0 ? "История" : "Аналоги";
+        Visible(Controls, q.Trade != "" || q.Strict != "" || q.DetailCount > 0);
+        Visible(More, q.DetailCount > 0);
+        DetailRows.Children.Clear();
+        SetExpanded(false);
+        MoreLabel.Text = q.Lots.Length == 0 ? "История" : q.HasListings ? "Лоты" : "Аналоги";
+        MoreCount.Text = q.DetailCount.ToString();
         More.Margin = new(q.Trade == "" && q.Strict == "" ? 0 : 7, 0, 0, 0);
-        Examples.Text = q.Live ? (q.Keys.Length > 0 ? "Цена · возраст · ур. · свойства по порядку" : "Цена · возраст · ур. · база") + "\n" + string.Join("\n", q.Examples) + "\nЦены объявлений. Продажа не подтверждена." :
-            q.Hourly ? "Прямые обмены за 1 шт. по часам\n" + string.Join("\n", q.Examples) :
-            q.Keys.Length == 0 ? "Первая котировка дня · UTC\n" + string.Join("\n", q.Examples) :
-            "Ближайшие лоты · свойства в порядке выше\n" + string.Join("\n", q.Examples) + "\nЦены снимка в ex. Продажа не подтверждена.";
         SetPlot(q);
     }
     static FrameworkElement RewardCell(RewardRow row)
@@ -150,12 +163,6 @@ public partial class Card : Window
         });
         cell.ToolTip = hourly && !rate.Converted ? "В этой паре обменяли " + Rate.Format(rate.Units) + " шт. за час" : "Расчёт по курсам других пар";
         return cell;
-    }
-    void Toggle(object sender, RoutedEventArgs e)
-    {
-        bool open = Examples.Visibility != Visibility.Visible;
-        Visible(Examples, open); More.Content = open ? "Скрыть" : current.Live ? "Лоты" : current.Keys.Length == 0 ? "История" : "Аналоги";
-        if (open) BodyScroll.ScrollToEnd();
     }
     void HideCard(object sender, RoutedEventArgs e) { OnDismiss?.Invoke(); Hide(); }
     void OpenWide(object sender, RoutedEventArgs e) => Go(current.Trade);

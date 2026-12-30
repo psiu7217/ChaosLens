@@ -26,6 +26,7 @@ internal static class OverlayChecks
         test(PriceDistribution.Create([1, 2], 2) == null && PriceDistribution.Create([1, 2, 3], null) == null, "insufficient information");
         var currency = CurrencyQuote();
         test(currency.History.Length == 5 && currency.History.All(p => p.Rate.Id == "divine" && !p.Rate.Converted), "same direct exchange pair");
+        test(currency.Hours.Length == 5 && currency.Hours.All(h => h.Rates.Length == 2 && h.Rates.All(r => !r.Converted)), "hourly table direct pairs");
         test(currency.History[0].End == currency.History[^1].End - 6 * 3600 && currency.History[0].Rate.Units == 20000, "gaps and volumes");
         var unrelated = new Quote();
         Exchange.AttachHistory(unrelated, "chaos", new(3600, new() { ["chaos"] = new() { ["divine"] = new(20000, 1270) } }),
@@ -105,6 +106,10 @@ internal static class OverlayChecks
                 void Save(string name) => card.RenderFile(Path.Combine(folder, name + ".png"));
                 card.Paint(Card.Example());
                 Save("example");
+                void Expand() => card.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expand();
+                Save("example-lots");
+                Expand();
                 card.InspectChart(card.Chart.ActualWidth * .5);
                 Save("example-hover");
                 if (!card.ChartLegend.Text.Contains("из 12")) throw new Exception("no histogram detail");
@@ -140,6 +145,79 @@ internal static class OverlayChecks
                 card.InspectChart(card.Chart.ActualWidth - 1);
                 Save("currency-hover");
                 if (!card.ChartLegend.Text.Contains(Rate.Format(20000)) || !card.ChartTitle.Text.Contains("div")) throw new Exception("no GGG volume");
+                Expand();
+                Save("hourly");
+                if (card.DetailRows.Children.Count != 6 || card.MoreLabel.Text != "История") throw new Exception("hourly history rows");
+                card.Paint(new Quote { Name = "История котировок", Daily = [("2026-12-30", 2.67), ("2026-12-29", 2.12)] });
+                Expand();
+                Save("daily");
+                if (card.DetailRows.Children.Count != 3) throw new Exception("daily rows");
+                var sample = new Quote
+                {
+                    Name = "Пример сравнения", Base = "Уникальный предмет", Source = "Демо", ItemLevel = 81,
+                    Keys = [new("life", "Здоровье", 115, 0, ""), new("mana", "Мана", 152, 0, ""), new("spirit", "Дух", 33, 0, "")],
+                    Trade = "example", Live = true, Details = "Продавцов в расчёте  5    ·    найдено 42",
+                    Reason = "Сравни вариант и роллы. Хороший экземпляр может стоить дороже.",
+                    Lots = [new("1 aug", [112,152,33], "19 ч", 81), new("1 aug", [119,155,33], "15 ч", 80),
+                        new("1 aug", [116,168,33], "13 ч", 70), new("1 aug", [115,141,33], "1 ч", 76), new("1 aug", [117,152,33], "14 ч", 79)],
+                    Foot = "Пример  ·  условные свойства предмета"
+                };
+                card.Paint(sample);
+                Expand();
+                Save("listings");
+                Grid Row(int i) => (Grid)((Border)card.DetailRows.Children[i]).Child;
+                string Text(int r, int c) => (Row(r).Children[c] is Viewbox box ? (TextBlock)box.Child : (TextBlock)Row(r).Children[c]).Text;
+                if (card.DetailRows.Children.Count != 7 || Text(0,0) != "Цена" || Text(1,0) != "У вас" || Text(2,3) != "112" ||
+                    Text(3,2) != "80" || Text(6,5) != "33") throw new Exception("aligned lot cells");
+                Expand();
+                if (card.Examples.Visibility != Visibility.Collapsed) throw new Exception("collapse lots");
+                sample.Keys = [new("a", "Мана", 141, 0, ""), new("b", "Разложение %", 32, 0, ""),
+                    new("c", "Доп. огонь %", 23, 0, ""), new("d", "Интеллект", 27, 0, "") { Secondary = true },
+                    new("e", "Мана за убийство", 43, 0, "") { Secondary = true }];
+                sample.Lots = [new("4.5 ex", [133,33,23,26,null], "32 мин", 78), new("7 ex", [151,32,28,30,44], "сейчас", 81),
+                    new("10 ex", [139,33,26,21,41], "12 ч", 79, Advantage: "+3 чары холода")];
+                sample.Name = "Орлиная ветка";
+                sample.Base = "Вытягивающий жезл";
+                sample.Details = "Два близких лота · без оценки";
+                sample.Reason = "Слишком мало близких аналогов.";
+                card.Paint(sample);
+                Expand();
+                Save("five");
+                if (Text(2,7) != "—" || Text(2,4) != "33%" || Text(5,0) != "10 ex" || Text(5,8) != "+3 чары холода")
+                    throw new Exception("missing stat and excluded upgrade");
+                var morior = Item.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "morior-ru.txt")));
+                card.Paint(new Quote
+                {
+                    Name = morior.Name, Base = morior.Base, Live = true, Source = "Демо", Keys = Comparison.Select(morior, true),
+                    Lots = [new("20 div", [11.4,12,10,311,4], "4 мин", 84), new("25 div", [12,12,9,305,4], "1 ч", 79)]
+                });
+                Expand();
+                Save("unique");
+                if (Text(2,3) != "11.4" || Text(2,6) != "311%" || Text(2,7) != "4") throw new Exception("unique column mapping");
+                card.Paint(new Quote { Name = "Обмен", Hours = [("01.01  10:00–11:00", [new("chaos", 5, false), new("exalted", 90, false)]),
+                    ("01.01  09:00–10:00", [new("divine", .2, false), new("chaos", 6, false)])] });
+                Expand();
+                Save("mixed-hours");
+                if (Text(2,1) != "6" || Text(2,2) != "—" || Text(2,3) != "0.2") throw new Exception("hourly pairs stick to their columns");
+                sample.Keys = [new("item_level", "Ур. предмета", 81, 0, "@ilvl"), new("quality", "Качество %", 25, 0, "@quality")];
+                sample.Lots = [new("12 div", [83,26], "5 ч", 83)];
+                card.Paint(sample);
+                Expand();
+                if (Row(2).ColumnDefinitions.Count != 4 || Text(2,3) != "26%") throw new Exception("do not duplicate ilvl");
+                sample.Keys = [];
+                sample.ItemLevel = 0;
+                sample.Lots = [new("1.5 div", [], "16 ч", Base: "Очень длинное название базы предмета")];
+                card.Paint(sample);
+                Expand();
+                Save("basis");
+                if (Text(0,3) != "База" || Text(1,2) != "—") throw new Exception("missing level and no rolls");
+                sample.Live = false;
+                sample.Keys = [new("x", "Здоровье", 130, 0, ""), new("y", "Скорость %", 35, 0, "")];
+                sample.Lots = [new("200 ex", [123, 35]), new("181 ex", [null, 30])];
+                card.Paint(sample);
+                Expand();
+                Save("snapshot");
+                if (Text(3,1) != "—" || Text(3,2) != "30%" || card.MoreLabel.Text != "Аналоги") throw new Exception("snapshot values");
                 card.Paint(new Quote
                 {
                     Name = "Рунотворческие комбинации", Source = "Биржа GGG   ·   30.12  18:00–19:00", Hourly = true,
@@ -147,12 +225,15 @@ internal static class OverlayChecks
                     Details = "Разница с ближайшим вариантом   +1.86 хаоса", Foot = "Стоимость наград  ·  средний курс за час"
                 }, "Shift+F3");
                 Save("runeshapes");
+                if (card.DetailRows.Children.Count != 0 || card.More.Visibility != Visibility.Collapsed) throw new Exception("stale detail rows");
                 card.Pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!card.Pinned || card.Plot.Visibility != Visibility.Collapsed) throw new Exception("pin or chart state");
                 card.Pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (card.Pinned) throw new Exception("unpin");
                 var longCard = Card.Example();
-                longCard.Examples = Enumerable.Repeat("Лот", 20).ToArray();
+                longCard.Keys = [];
+                longCard.ItemLevel = 0;
+                longCard.Lots = Enumerable.Repeat(new ComparableLot("1 ex", [], Base: "Лот"), 20).ToArray();
                 card.Paint(longCard);
                 card.LimitHeight(375);
                 card.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

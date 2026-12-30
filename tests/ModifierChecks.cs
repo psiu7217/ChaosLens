@@ -59,6 +59,10 @@ internal static class ModifierChecks
         var missing = Enumerable.Range(1, 6).Select(n => plain with { Seller = "plain" + n, Amount = 1, Rolls = [139, 33, 26, 0, 0] });
         var result = LiveMarket.Estimate(wand, stats, [better, ..similar, ..missing], 11, rates, now);
         test(result.Prices.Length == 4 && result.Prices.All(p => Math.Abs(p - .3) < .001) && result.Quick == null, "rank by secondary stats, omit premium");
+        var mixed = LiveMarket.Estimate(wand, stats, [better, ..similar], 5, rates, now);
+        test(mixed.Lots.Length == 5 && mixed.Lots[^1] is { Price: "10 ex", Level: 79 } reference &&
+            reference.Advantage.Contains("+3") && reference.Rolls[4] == 41 && mixed.Lots[..4].All(l => l.Advantage == "") &&
+            mixed.Prices.Length == 4, "upgraded lot stays outside sample");
 
         var moriorText = Read("morior-ru.txt");
         var morior = Item.Parse(moriorText);

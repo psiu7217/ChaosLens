@@ -220,7 +220,7 @@ public static class Exchange
 
     internal static void AttachHistory(Quote q, string id, ExchangeBook book, Func<long, ExchangeBook?> load)
     {
-        var history = new List<string>();
+        var history = new List<(string, Rate[])>();
         var samples = new List<RateSample>();
         for (int n = 0; n < 24; n++)
         {
@@ -230,13 +230,9 @@ public static class Exchange
             var direct = Rates(id, entry).Where(r => !r.Converted && double.IsFinite(r.Amount) && r.Amount > 0).ToArray();
             if (direct.Length == 0) continue;
             samples.AddRange(direct.Select(r => new RateSample(end, r)));
-            if (history.Count < 6)
-            {
-                string text = string.Join("    ·    ", direct.Select(r => Rate.Format(r.Amount) + " " + (r.Id == "chaos" ? "c" : r.Id == "divine" ? "div" : "ex")));
-                history.Add(entry.Period + "   " + text);
-            }
+            if (history.Count < 6) history.Add((entry.Period, direct));
         }
-        if (history.Count >= 2) q.Examples = history.ToArray();
+        q.Hours = history.Count >= 2 ? history.ToArray() : [];
         // Never join different currencies or cross rates into a single series.
         q.History = samples.GroupBy(p => p.Rate.Id)
             .Where(g => g.Count() >= 2 && g.First().End == book.End)

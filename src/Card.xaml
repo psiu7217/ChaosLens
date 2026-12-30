@@ -209,8 +209,8 @@
                   <TextBlock x:Name="PlotRight" Foreground="#C5B59F" FontSize="12" HorizontalAlignment="Right"/>
                 </Grid>
               </StackPanel>
-              <TextBlock x:Name="Summary" Foreground="#E3D8C6" Margin="0,10,0,0" TextWrapping="Wrap"/>
-              <TextBlock x:Name="Extra" Foreground="#B7AB97" Margin="0,3,0,0" TextWrapping="Wrap"/>
+              <TextBlock x:Name="Summary" FontWeight="SemiBold" Foreground="#EDE0CD" Margin="0,10,0,0" TextWrapping="Wrap"/>
+              <TextBlock x:Name="Extra" FontSize="13" Foreground="#C5B59F" Margin="0,3,0,0" TextWrapping="Wrap"/>
               <UniformGrid x:Name="Chips" Columns="2" Margin="0,9,-6,0"/>
               <Border x:Name="Warning" Background="#2C1B14" BorderBrush="#B66F37" BorderThickness="2,0,0,0" Margin="0,7,0,0" Padding="10,7">
                 <TextBlock x:Name="Message" Foreground="#F6C891" TextWrapping="Wrap" LineHeight="20"/>
@@ -218,9 +218,20 @@
               <WrapPanel x:Name="Controls" Margin="0,9,0,0">
                 <Button x:Name="Browse" Foreground="#FFE6B1" Background="#602622" BorderBrush="#B5864D" Content="Trade  ↗" Click="OpenWide" ToolTip="Сравнить по основным свойствам"/>
                 <Button x:Name="Exact" Content="Та же база  ↗" Click="OpenStrict" Margin="7,0,0,0" ToolTip="Сравнить на той же базе с более близкими роллами"/>
-                <Button x:Name="More" Content="Аналоги" Click="Toggle" Margin="7,0,0,0"/>
+                <Button x:Name="More" Click="Toggle" Margin="7,0,0,0">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="MoreLabel"/>
+                    <TextBlock x:Name="MoreCount" Margin="6,0,0,0" Foreground="#F6C579"/>
+                    <Path x:Name="Chevron" Margin="10,1,1,0" VerticalAlignment="Center" Data="M0,0 L4,4 L8,0" Stroke="#F6C579" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"/>
+                  </StackPanel>
+                </Button>
               </WrapPanel>
-              <TextBlock x:Name="Examples" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,2" Foreground="#D3C4B0" LineHeight="19"/>
+              <StackPanel x:Name="Examples" Visibility="Collapsed" Margin="0,10,0,0">
+                <Border Background="#191715" BorderBrush="#604A30" BorderThickness="1" CornerRadius="2" Padding="1">
+                  <StackPanel x:Name="DetailRows"/>
+                </Border>
+                <TextBlock x:Name="DetailNote" Foreground="#C5B59F" FontSize="12" TextWrapping="Wrap" Margin="2,6,0,0"/>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
         </DockPanel>

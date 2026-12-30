@@ -78,18 +78,18 @@ public static class Feeds
         foreach (string old in Directory.GetFiles(folder, "????-??-??.json").OrderDescending().Skip(14))
             if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(old), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) File.Delete(old);
     }
-    public static string[] History(string type, JsonNode row)
+    public static (string Date, double Price)[] History(string type, JsonNode row)
     {
         try
         {
             string folder = Path.Combine(Root, "history", type);
             string key = (row["detailsId"] ?? row["id"])?.ToString() ?? "";
-            var history = new List<string>();
+            var history = new List<(string, double)>();
             if (Directory.Exists(folder))
                 foreach (string file in Directory.GetFiles(folder, "????-??-??.json").OrderDescending().Take(5))
                 {
                     using var data = JsonDocument.Parse(File.ReadAllText(file));
-                    if (data.RootElement.TryGetProperty(key, out var p)) history.Add(Path.GetFileNameWithoutExtension(file) + "    ·    " + Price(p.GetDouble()));
+                    if (data.RootElement.TryGetProperty(key, out var p)) history.Add((Path.GetFileNameWithoutExtension(file), p.GetDouble()));
                 }
             return history.ToArray();
         }

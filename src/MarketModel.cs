@@ -1,7 +1,7 @@
 namespace ChaosLens;
 
 public record Evidence(double Forecast, double[] Neighbours, double ChaosInEx, double DivineInEx,
-    DateTimeOffset Stamp, int Total, int Covered, bool Outside, string[] Examples);
+    DateTimeOffset Stamp, int Total, int Covered, bool Outside, ComparableLot[] Lots);
 public sealed class MarketModel
 {
     readonly string[] features;
@@ -135,7 +135,8 @@ public sealed class MarketModel
             .Where(n => n.Ratio < Math.Log(3))
             .OrderBy(n => n.Distance + .45 * n.Ratio).Take(24).ToArray();
         bool outside = chosen.Select((s, i) => Target(s) > maxima[i] * 1.03).Any(b => b);
-        var examples = best.Take(4).Select(n => string.Join(" / ", keys.Select(s => chosen.Contains(s) ? Num(Value(n.Row, s.Key)) : "–")) + "   ·   " + Num(prices[n.Row]) + " ex").ToArray();
+        var examples = best.Take(4).Select(n => new ComparableLot(Num(prices[n.Row]) + " ex",
+            keys.Select(s => chosen.Contains(s) ? (double?)Value(n.Row, s.Key) : null).ToArray())).ToArray();
         return new(forecast, best.Select(n => (double)prices[n.Row]).Order().ToArray(), chaos, divine, stamp, count, chosen.Length, outside, examples);
     }
 }

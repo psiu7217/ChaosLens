@@ -83,6 +83,7 @@ internal sealed partial class Desktop : IDisposable
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
         card.OnDismiss = Cancel;
         card.OnMove = Move;
+        card.OnResize = FitAtCurrentPosition;
         card.OnCheckUpdates = () => CheckUpdates(true);
         card.OnUpdate = InstallUpdate;
         tray = new Forms.NotifyIcon
