@@ -24,6 +24,11 @@ public partial class Card : Window
     {
         current = q;
         Set(TitleText, q.Name);
+        // Keep a short suffix on the same line without shrinking very long names indefinitely.
+        TitleText.FontSize = 21;
+        TitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (TitleText.DesiredSize.Width > Width - 48)
+            TitleText.FontSize = Math.Max(18, Math.Floor(21 * (Width - 48) / TitleText.DesiredSize.Width));
         Set(BaseText, string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
         BaseText.Foreground = Ink(q.Reused ? "#EBC482" : q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
         BaseText.ToolTip = q.Reused ? "Повторная оценка из памяти. Через минуту после проверки F3 снова запросит Trade." : null;
@@ -73,8 +78,8 @@ public partial class Card : Window
                 Margin = new(0, 0, 6, 5),
                 Padding = new(9, 4, 9, 4),
                 Child = stat,
-                ToolTip = k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
-                    k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label
+                ToolTip = k.Hint ?? (k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
+                    k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label)
             });
         }
         Visible(Chips, q.Keys.Length > 0);

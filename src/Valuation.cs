@@ -75,6 +75,10 @@ public static class Valuation
     public static async Task<Quote> Check(Item i, bool offline = false, CancellationToken cancel = default, TradeClient? client = null, Feed? fixedRates = null, TradeCache? cache = null)
     {
         cancel.ThrowIfCancellationRequested();
+        if (i.IsWaystone && i.Tier <= 0)
+            return new Quote { Name = i.Name, Reason = "Не удалось определить тир путевого камня. Скопируй полное описание." };
+        if (i.IsWaystone && !i.Unid && i.Kind != "normal" && Waystones.Keys(i).Length == 0)
+            return new Quote { Name = i.Name, Base = Waystones.Caption(i), Reason = "Не удалось прочитать свойства путевого камня. Скопируй полное описание." };
         if (i.Category == "UncutSkillGem" && i.Tier <= 0)
             return new Quote { Name = i.Name, Reason = "Не удалось определить уровень камня. Скопируй его ещё раз, чтобы не перепутать цены." };
         if (Exchange.Handles(i))
@@ -88,7 +92,7 @@ public static class Valuation
             if (summary.Rates.Length > 0) summary.Notice = offline ? "ОФЛАЙН  ·  сохранённая сводка" : "РЕЗЕРВ  ·  сводка poe.ninja";
             return summary;
         }
-        bool gear = (i.Kind is "rare" or "unique" || i.CraftBase) && !i.Unid;
+        bool gear = (i.Kind is "rare" or "unique" || i.CraftBase || i.IsWaystone) && !i.Unid;
         string fallback = "";
         TradeUnavailable? missing = null;
         if (gear && !offline)
@@ -114,12 +118,12 @@ public static class Valuation
         {
             q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + fallback;
             if (gear && !offline) { q.Quick = null; q.QuickEx = null; }
-            if (gear && saved == null && !i.CraftBase && !Comparison.NeedsExactCache(i)) q.Source = i.Kind == "rare" ? "Снимок StashSage" : "Кэш poe.ninja";
+            if (gear && saved == null && !i.CraftBase && !i.IsWaystone && !Comparison.NeedsExactCache(i)) q.Source = i.Kind == "rare" ? "Снимок StashSage" : "Кэш poe.ninja";
             if (gear && !offline)
             {
                 var stats = Comparison.Select(i, true);
                 if (Comparison.Query(i, stats, live: true) is { } main) q.Trade = Comparison.Link(main);
-                if (i.Kind == "rare" && Comparison.Query(i, stats, strict: true, live: true) is { } strict) q.Strict = Comparison.Link(strict);
+                if (i.Kind == "rare" && !i.IsWaystone && Comparison.Query(i, stats, strict: true, live: true) is { } strict) q.Strict = Comparison.Link(strict);
                 if (missing is { SearchUrl.Length: > 0 })
                 {
                     q.Trade = missing.SearchUrl;
@@ -135,17 +139,22 @@ public static class Valuation
 
     public static async Task<Quote> Snapshot(Item i, bool offline = false)
     {
-        var keys = i.Kind is "rare" or "unique" || i.CraftBase ? Comparison.Select(i) : [];
+        var keys = i.Kind is "rare" or "unique" || i.CraftBase || i.IsWaystone ? Comparison.Select(i) : [];
         var q = new Quote
         {
             Name = Exchange.Name(i),
-            Base = i.Name == i.Base ? i.Class : Comparison.Caption(i),
+            Base = i.Name == i.Base && !i.IsWaystone ? i.Class : Comparison.Caption(i),
             Keys = keys,
             Trade = Comparison.Trade(i, keys) ?? "",
             Strict = Comparison.Trade(i, keys, true) ?? ""
         };
         if (q.Trade == q.Strict) q.Strict = "";
         if (i.Unid) { q.Reason = "Сначала опознай предмет. Скрытые свойства могут сильно влиять на цену."; return q; }
+        if (i.IsWaystone)
+        {
+            q.Reason = "Нет сохранённой цены для этого тира и набора свойств. Сверь лоты на Trade.";
+            return q;
+        }
         if (Comparison.NeedsExactCache(i))
         {
             q.Keys = Comparison.Select(i, true);

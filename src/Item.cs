@@ -20,7 +20,7 @@ public class Item
 {
     public string Name = "", Base = "", English = "", BaseEn = "", Category = "", Kind = "", Tag = "", Class = "";
     public bool Corrupt, Unid, Fractured, Special, PremiumBase;
-    public bool CraftBase;
+    public bool CraftBase, IsWaystone;
     public readonly List<KeyStat> Affixes = new();
     public bool OpenAffix => CraftBase && Kind == "magic" && Affixes.Count == 1 && Unknown.Count == 0;
     public int Stack = 1, Sockets, Level, Tier;
@@ -100,13 +100,15 @@ public class Item
         string[] header = lines.Skip(r + 1).TakeWhile(l => !l.StartsWith("----")).ToArray();
         if (header.Length is < 1 or > 3 || header[0].Length > 150) throw new InvalidDataException("Не удалось прочитать название.");
         it.Name = header[0]; it.Base = Regex.Replace(header[^1], @"(^Superior | высокого качества$)", "", RegexOptions.IgnoreCase);
-        if (it.Kind is "magic" or "normal" && Crafting.FindBase(it.Base, CategoryFallback(it.Class), it.Kind == "magic") is { } craft)
+        Waystones.Identify(it);
+        if (!it.IsWaystone && it.Kind is "magic" or "normal" && Crafting.FindBase(it.Base, CategoryFallback(it.Class), it.Kind == "magic") is { } craft)
         {
             it.CraftBase = true;
             it.Base = craft;
         }
         var name = Lexicon.Item(it.Name); var b = Lexicon.Item(it.Base);
         it.English = name[0]; it.BaseEn = b[0]; it.Category = b[1]; it.Tag = b[2];
+        if (it.IsWaystone) { it.Category = "Map"; it.Tag = ""; }
         if (it.Category == "") it.Category = CategoryFallback(it.Class);
         if (it.Kind == "unique" && name[3] != "" && it.Category == "") it.Category = Lexicon.Item(name[3])[1];
         it.PremiumBase = Regex.IsMatch(it.BaseEn, @"^(Breach|Prismatic|Runeforged|Runemastered|Unset|Stellar|Kalandra|Golden|Solar|Lunar|Amethyst|Gold (Ring|Amulet)|Cultist)\b", RegexOptions.IgnoreCase);
@@ -134,6 +136,17 @@ public class Item
             if (parts.Length == 2)
             {
                 var value = parts[1].Trim(); double n = Number(Numbers.Match(value).Value);
+                if (it.IsWaystone)
+                {
+                    if (parts[0] is "уровень путевого камня" or "waystone tier" or "map tier" or "tier")
+                    {
+                        it.Tier = it.Tier == 0 || it.Tier == n ? (int)n : -1;
+                        continue;
+                    }
+                    string property = Waystones.Property(parts[0]);
+                    if (property != "") { it.Values[property] = n; continue; }
+                    if (parts[0] is not ("уровень предмета" or "item level" or "качество" or "quality")) continue;
+                }
                 switch (parts[0])
                 {
                     case "уровень предмета": case "item level": it.Level = (int)n; inMods = true; continue;
@@ -171,6 +184,12 @@ public class Item
                    l.StartsWith("дважды щелкните") || l.StartsWith("right click")) continue;
                 if (!inMods && !Numbers.IsMatch(l)) continue;
             }
+            else if (it.IsWaystone)
+            {
+                if (implicitMod || socketMod || l.Contains("(implicit)") || l.Contains("(enchant)") ||
+                    l.StartsWith("можно использовать") || l.StartsWith("can be used") ||
+                    l.StartsWith("travel to") || l.StartsWith("waystones can") || l.StartsWith("путевые камни одноразовые")) continue;
+            }
             else if (it.Kind is not ("rare" or "unique")) continue;
             string clean = Tags.Replace(Ranges.Replace(l, ""), "").Trim();
             var numbers = Numbers.Matches(clean).Select(m => Number(m.Value)).ToArray();
@@ -200,6 +219,7 @@ public class Item
                 if (affix == null) { it.Unknown.Add(line); continue; }
                 it.Affixes.Add(affix);
             }
+            if (it.IsWaystone) Waystones.AddMod(it, key, matched[1], val, clean, numbers.Length == 0);
             it.Add(key, val, matched[1], top, clean);
         }
         it.Complete();
@@ -221,6 +241,7 @@ public class Item
     }
     void Complete()
     {
+        if (IsWaystone) { Waystones.Finish(this); return; }
         double q = 1 + Quality / 100;
         Values["ar_norm"] = Armour / q; Values["ev_norm"] = Evasion / q; Values["es_norm"] = Shield / q;
         Values["crit_chance"] = Crit;

@@ -245,6 +245,21 @@ internal static class TradeChecks
             test(!q.Live && q.Notice.Contains("Пауза Trade") && q.Source.Contains("StashSage") && q.Quick == null, "snapshot fallback");
         }
         test(block.Count == 1, "no retry on 429");
+        var limits = Directory.CreateTempSubdirectory("ChaosLens-throttle-");
+        try
+        {
+            var other = new Fake(Offers);
+            var t = now;
+            using var busy = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(45)) } };
+            new TradeClient(other, () => t, limits.FullName).Observe("search", busy);
+            var restarted = new TradeClient(other, () => t, limits.FullName);
+            var stopped = await Valuation.Check(ru, client: restarted, fixedRates: rates);
+            test(other.Count == 0 && stopped.Notice.Contains("Пауза Trade"), "server limit survives app restart");
+            t = now.AddSeconds(47);
+            var afterPause = await Valuation.Check(ru, client: restarted, fixedRates: rates);
+            test(afterPause.Live && other.Count == 2, "server limit expires without manual reset");
+        }
+        finally { foreach (var f in limits.GetFiles()) f.Delete(); limits.Delete(); }
         var sparse = new Fake((r, n) => n == 1 ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
         var thin = await Valuation.Check(ru, client: new(sparse), fixedRates: rates);
         test(!thin.Live && thin.Notice.Contains("Меньше 3") && thin.Reason.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");

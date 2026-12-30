@@ -10,7 +10,7 @@ public partial class Card
     record Column(string Label, int Width = 0, string? Hint = null, bool Numeric = false);
     record Cell(string Text, string? Hint = null);
     static string RollText(KeyStat key, double? value) =>
-        value == null ? "—" : Num(value.Value) + (key.Label.EndsWith('%') ? "%" : "");
+        value == null ? "—" : key.PresenceOnly ? "Да" : Num(value.Value) + (key.Label.EndsWith('%') ? "%" : "");
 
     void SetExpanded(bool open)
     {
@@ -62,6 +62,13 @@ public partial class Card
             "Энерг. щит" => "Щит",
             "Гнёзда" when count >= 4 => "Гн.",
             "Защита" when count >= 4 => "Защ.",
+            "Редк. предметов" => "Редк.",
+            "Редк. монстров" => "Мон.",
+            "Эффективность" => "Эфф.",
+            "Размер групп" => "Груп.",
+            "Выпадение" => "Вып.",
+            "Заряженная земля" => "Шок",
+            "Пробитие" => "Проб.",
             _ when Comparison.PerSocket(key.Key) => label.Split(" / ")[0] switch
             {
                 "Защита" => "Защ.¹", "Стихии" => "Стих.¹", "Реген." => "Рег.¹", "Редкость" => "Редк.¹",

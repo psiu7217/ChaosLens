@@ -6,7 +6,7 @@ public static class LiveMarket
     public static async Task<Quote> Check(Item target, CancellationToken cancel, TradeClient? client = null, Feed? fixedRates = null)
     {
         var stats = Comparison.Select(target, live: true);
-        if (target.Kind == "rare" && stats.Length < 2) throw new TradeUnavailable("Мало фильтров для Trade");
+        if (target.Kind == "rare" && !target.IsWaystone && stats.Length < 2) throw new TradeUnavailable("Мало фильтров для Trade");
         var query = Comparison.Query(target, stats, live: true) ?? throw new TradeUnavailable(
             Comparison.Variant(target) ? "Не распознан вариант предмета" : "Нет точного типа на Trade");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -16,6 +16,8 @@ public static class LiveMarket
         cancel.ThrowIfCancellationRequested();
         var link = "https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(League) + "/" + page.Id;
         if (page.Ids.Length == 0) throw new TradeUnavailable("На Trade нет совпадений") { SearchUrl = link };
+        if (target.IsWaystone && offers.Count == 0)
+            throw new TradeUnavailable("В первых лотах нет близких камней") { SearchUrl = link };
         var rates = await ratesTask.WaitAsync(timeout.Token);
         Quote q;
         try { q = Estimate(target, page.Broadened ?? stats, offers, page.Total, rates, DateTimeOffset.UtcNow, fixedRates == null ? Exchange.Latest : null); }
@@ -38,7 +40,7 @@ public static class LiveMarket
                 q.Reason = "Мало близких лотов. «Шире» покажет те же виды бонусов с менее строгими значениями.";
             }
         }
-        else if (target.Kind == "rare" || Comparison.Variant(target))
+        else if (target.Kind == "rare" && !target.IsWaystone || Comparison.Variant(target))
             q.Strict = Comparison.Link(Comparison.Query(target, stats, strict: true, live: true)!);
         return q;
     }
@@ -102,7 +104,7 @@ public static class LiveMarket
             (o.Row.Level > 0 ? $" · ур. {o.Row.Level}" : "");
         var references = upgrades.Take(1).Concat(upgrades.OrderBy(o => o.Price)).Distinct().Take(3).ToArray();
         if (rows.Length < 3 && (rows.Length + upgrades.Length) > 0 &&
-            (it.CraftBase || it.Kind == "unique" || Comparison.BaseMatters(it)))
+            (it.CraftBase || it.IsWaystone || it.Kind == "unique" || Comparison.BaseMatters(it)))
         {
             string OfferText(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) +
                 (o.Row.Currency == "chaos" ? "" : "   ≈   " + Price(o.Price)) + "   ·   " + Age(o.Row.Indexed, now);
@@ -158,7 +160,9 @@ public static class LiveMarket
         bool extra = it.V("extra_sockets") > 0;
         bool expensive = div > 0 ? value >= div * .75 : value >= 10;
         bool spread = high / low > 1.8 || mid > low * 1.6 || At(.35) > At(.1) * 1.95;
+        string waystoneWarning = it.IsWaystone ? Waystones.Caution(it) : "";
         string reason =
+            waystoneWarning != "" ? waystoneWarning :
             it.CraftBase ? Crafting.Caution(it) :
             Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
@@ -173,7 +177,7 @@ public static class LiveMarket
             bait ? "Есть отрыв от самых дешёвых лотов. Они исключены из расчёта." :
             spread ? "Цены сильно различаются. Сверь аналоги до продажи." :
             expensive ? "Дорогая вещь. Проверь лучшие роллы и ту же базу." :
-            it.Top.Count >= 3 || it.Level >= 82 && it.Labels.Count < 4 ? "Проверь редкие тиры и свободные места под крафт." :
+            !it.IsWaystone && (it.Top.Count >= 3 || it.Level >= 82 && it.Labels.Count < 4) ? "Проверь редкие тиры и свободные места под крафт." :
             total >= 1500 ? "Слишком широкий рынок. Проверь ту же базу перед скидкой." :
             div <= 0 ? "Нет свежего курса божественной сферы. Сверь цену вручную." : "";
         var check = new Quote

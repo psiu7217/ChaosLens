@@ -26,8 +26,12 @@ public sealed class TradeClient
     readonly Dictionary<string, string> policy = new();
     readonly Dictionary<string, Queue<DateTimeOffset>> history = new();
     readonly Func<DateTimeOffset> clock;
+    readonly string? pauseFolder;
     public TradeClient(HttpMessageHandler? handler = null, Func<DateTimeOffset>? now = null)
+        : this(handler, now, handler == null ? Home : null) { }
+    internal TradeClient(HttpMessageHandler? handler, Func<DateTimeOffset>? now, string? pauseFolder)
     {
+        this.pauseFolder = pauseFolder;
         clock = now ?? (() => DateTimeOffset.UtcNow);
         http = new HttpClient(handler ?? new HttpClientHandler
         {
@@ -39,10 +43,31 @@ public sealed class TradeClient
         http.DefaultRequestHeaders.UserAgent.ParseAdd($"ChaosLens/{AppUpdates.Current} (Windows; on-demand item comparison)");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
-    void WaitUntil(string bucket, double seconds)
+    // A server pause still applies after restarting the overlay or changing version.
+    // Only the expiration time is shared, never an item or account identifier.
+    void RestorePause(string bucket)
+    {
+        if (pauseFolder == null) return;
+        try
+        {
+            string path = Path.Combine(pauseFolder, $"trade-pause-{bucket}.txt");
+            if (File.Exists(path) && new FileInfo(path).Length < 64 &&
+                DateTimeOffset.TryParseExact(File.ReadAllText(path), "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) &&
+                end > resume.GetValueOrDefault(bucket) && end <= clock().AddDays(1))
+                resume[bucket] = end;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+    void WaitUntil(string bucket, double seconds, bool serverLimit = false)
     {
         var time = clock().AddSeconds(Math.Clamp(seconds, 0, 86400));
-        if (time > resume.GetValueOrDefault(bucket)) resume[bucket] = time;
+        if (time <= resume.GetValueOrDefault(bucket)) return;
+        resume[bucket] = time;
+        if (pauseFolder == null || !serverLimit) return;
+        RestorePause(bucket);
+        if (time != resume[bucket]) return;
+        try { Save(Path.Combine(pauseFolder, $"trade-pause-{bucket}.txt"), time.ToString("O", CultureInfo.InvariantCulture)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     public void Observe(string bucket, HttpResponseMessage response)
     {
@@ -53,9 +78,9 @@ public sealed class TradeClient
         var retry = headers.RetryAfter;
         double pause = retry?.Delta?.TotalSeconds ?? (retry?.Date - clock())?.TotalSeconds ?? 0;
         if (pause > 0 || response.StatusCode == HttpStatusCode.TooManyRequests)
-            WaitUntil("all", pause > 0 ? pause + 1 : 60);
+            WaitUntil("all", pause > 0 ? pause + 1 : 60, serverLimit: true);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
-            WaitUntil("all", 300);
+            WaitUntil("all", 300, serverLimit: true);
         foreach (var rule in Read("X-Rate-Limit-Rules").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var key = "X-Rate-Limit-" + rule;
@@ -66,7 +91,7 @@ public sealed class TradeClient
                 var limit = bounds[j].Split(':').Select(Number).ToArray();
                 var status = states[j].Split(':').Select(Number).ToArray();
                 if (limit.Length != 3 || status.Length != 3 || limit[0] <= 0 || limit[1] <= 0) continue;
-                if (status[2] > 0) WaitUntil("all", status[2] + 1);
+                if (status[2] > 0) WaitUntil("all", status[2] + 1, serverLimit: true);
                 if (status[0] >= limit[0])
                 {
                     // With no timestamps for other apps, use the whole period conservatively.
@@ -76,7 +101,7 @@ public sealed class TradeClient
                         var window = stamps.Where(d => (clock() - d).TotalSeconds < limit[1]).ToArray();
                         if (window.Length >= limit[0]) remaining -= (clock() - window[0]).TotalSeconds;
                     }
-                    WaitUntil(bucket, remaining + 1);
+                    WaitUntil(bucket, remaining + 1, serverLimit: true);
                     if (group != "") WaitUntil("policy:" + group, remaining + 1);
                 }
             }
@@ -84,6 +109,8 @@ public sealed class TradeClient
     }
     void CheckLimit(string bucket)
     {
+        RestorePause("all");
+        RestorePause(bucket);
         var until = resume.GetValueOrDefault(bucket) > resume.GetValueOrDefault("all") ? resume[bucket] : resume.GetValueOrDefault("all");
         if (policy.TryGetValue(bucket, out var group) && resume.GetValueOrDefault(group) > until) until = resume[group];
         var now = clock();
@@ -151,7 +178,7 @@ public sealed class TradeClient
             // Only if there cannot be three distinct sellers. No repeat after a failed request.
             // One or two exact variants are valuable evidence. A broad first
             // page can hide both behind cheaper rolls of the same unique.
-            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase &&
+            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase && !item.IsWaystone &&
                 (page.Ids.Length == 0 || !Comparison.Variant(item)))
             {
                 var fewer = Comparison.Relax(item, stats);
@@ -180,15 +207,15 @@ public sealed class TradeClient
         finally { gate.Release(); }
     }
 
-    static double[] Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage)
+    static double[]? Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage)
     {
         advantage = "";
-        if (stats.Length == 0) return [];
+        if (stats.Length == 0 && !target.IsWaystone) return [];
         // Trade descriptions carry formatting links such as [Resistances|Cold Resistance].
         var lines = new List<string>();
         foreach (var key in new[] { "explicitMods", "implicitMods", "runeMods", "fracturedMods", "desecratedMods", "craftedMods", "enchantMods" })
         {
-            if ((target.CraftBase || target.Kind == "unique") && key is "implicitMods" or "runeMods" or "enchantMods") continue;
+            if ((target.CraftBase || target.IsWaystone || target.Kind == "unique") && key is "implicitMods" or "runeMods" or "enchantMods") continue;
             if (data[key] is not JsonArray mods) continue;
             foreach (var mod in mods)
             {
@@ -208,6 +235,12 @@ public sealed class TradeClient
             {
                 if (prop["values"] is not JsonArray { Count: > 0 } vals || vals[0] is not JsonArray { Count: > 0 } pair) continue;
                 string label = Clean(Regex.Replace(prop["name"]?.ToString() ?? "", @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1"));
+                if (target.IsWaystone)
+                {
+                    string property = Waystones.Property(label);
+                    if (property != "") other.Values[property] = Number(pair[0]?.ToString()?.TrimEnd('%') ?? "");
+                    continue;
+                }
                 string id = label switch
                 {
                     "attacks per second" => "aps",
@@ -223,6 +256,7 @@ public sealed class TradeClient
                 if (id != "") properties[id] = Number(pair[0]?.ToString()?.TrimEnd('%') ?? "");
             }
         }
+        if (target.IsWaystone) return Waystones.Rolls(target, stats, other);
         var values = new double[stats.Length];
         for (int j = 0; j < stats.Length; j++)
         {
@@ -242,9 +276,9 @@ public sealed class TradeClient
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
-        if ((target.PremiumBase || target.CraftBase || Comparison.BaseMatters(target)) && target.BaseEn != baseType) return null;
+        if ((target.PremiumBase || target.CraftBase || target.IsWaystone || Comparison.BaseMatters(target)) && target.BaseEn != baseType) return null;
         int level = (int)Feed.Read(data["ilvl"]);
-        if (level > 0 && level < Comparison.LevelFloor(target)) return null;
+        if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;
         if (target.CraftBase && (Feed.Read(data["ilvl"]) < target.Level || (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured)) return null;
         double amount = Feed.Read(price["amount"]);
         string seller = listing["account"]?["name"]?.ToString() ?? "";
@@ -252,6 +286,7 @@ public sealed class TradeClient
         if (amount <= 0 || string.IsNullOrWhiteSpace(seller) || currency.Length == 0 || price["type"]?.ToString() is not ("~b/o" or "~price")) return null;
         if (!DateTimeOffset.TryParse(listing["indexed"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var stamp)) return null;
         var rolls = Rolls(data, stats, target, out var advantage);
+        if (rolls == null) return null;
         if (Comparison.Variant(target))
         {
             if (!stats.Any(s => Comparison.PerSocket(s.Key))) return null;

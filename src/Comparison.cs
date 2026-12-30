@@ -3,8 +3,10 @@ namespace ChaosLens;
 public record KeyStat(string Key, string Label, double Roll, double Rank, string TradeId, bool Exact = false)
 {
     public bool Secondary { get; init; }
+    public bool PresenceOnly { get; init; }
+    public string? Hint { get; init; }
     public double Min => Exact ? Roll : Roll < 15 ? Math.Floor(Roll * 9) / 10 : Math.Floor(Roll * .85);
-    public string Summary => Label.TrimEnd('%', ' ') + "  " + Num(Roll) + (Label.EndsWith('%') ? "%" : "");
+    public string Summary => PresenceOnly ? Label : Label.TrimEnd('%', ' ') + "  " + Num(Roll) + (Label.EndsWith('%') ? "%" : "");
 }
 
 public static partial class Comparison
@@ -13,6 +15,7 @@ public static partial class Comparison
         Attack = "#% increased attack speed", Spirit = "# to spirit", Rarity = "#% increased rarity of items found";
     public static KeyStat[] Select(Item it, bool live = false)
     {
+        if (it.IsWaystone) return Waystones.Keys(it);
         if (it.CraftBase) return Crafting.Keys(it);
         var result = new List<KeyStat>();
         void Add(string key, string label, double weight, string? trade = null, bool exact = false, double? raw = null)
@@ -135,6 +138,7 @@ public static partial class Comparison
         };
     public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool live = false, bool relaxed = false)
     {
+        if (it.IsWaystone) return Waystones.Query(it, keys);
         string cat = it.Category switch
         {
             "Boots" => "armour.boots",

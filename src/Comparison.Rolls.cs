@@ -13,6 +13,7 @@ public static partial class Comparison
 
     internal static int LevelFloor(Item it, bool strict = false)
     {
+        if (it.IsWaystone) return it.Level;
         if (it.Kind != "rare" || it.Level <= 0 || it.Category == "Jewel") return 0;
         // A small tolerance keeps nearby gear in the sample. Preserve high crafting bases.
         return strict || it.Fractured || it.Level >= 82 && it.Explicit.Count < 4
@@ -21,6 +22,7 @@ public static partial class Comparison
 
     internal static string Caption(Item it)
     {
+        if (it.IsWaystone) return Waystones.Caption(it);
         var parts = new List<string> { it.CraftBase ? Crafting.BaseLine(it) : it.Base };
         if (!it.CraftBase && it.Level > 0) parts.Add("Ур. предмета " + it.Level);
         if (it.Granted is { } granted) parts.Add(granted.Label + " " + Num(granted.Roll));

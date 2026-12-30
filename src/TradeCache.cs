@@ -73,6 +73,7 @@ public sealed class TradeCache(string file)
                 {
                     Name = it.Name,
                     Base = Comparison.Caption(it),
+                    Keys = it.IsWaystone ? keys : [],
                     Source = "Кэш Trade",
                     Value = e.Value,
                     Prices = e.Prices,

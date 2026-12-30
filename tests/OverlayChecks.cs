@@ -200,6 +200,11 @@ internal static class OverlayChecks
                 Expand();
                 Save("unique");
                 if (Text(2,3) != "11.4" || Text(2,6) != "311%" || Text(2,7) != "4") throw new Exception("unique column mapping");
+                card.Paint(WaystoneChecks.Example());
+                Expand();
+                Save("waystone");
+                if (Text(1,6) != "Да" || Text(1,7) != "14%" || Text(2,5) != "35%" ||
+                    !card.BaseText.Text.Contains("T15")) throw new Exception("waystone properties and flag");
                 card.Paint(new Quote { Name = "Обмен", Hours = [("01.01  10:00–11:00", [new("chaos", 5, false), new("exalted", 90, false)]),
                     ("01.01  09:00–10:00", [new("divine", .2, false), new("chaos", 6, false)])] });
                 Expand();

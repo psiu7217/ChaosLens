@@ -2,7 +2,7 @@
 
 ## Если пользователь просит установить или обновить программу
 
-Используй [готовый установщик 1.6.3](https://github.com/psiu7217/ChaosLens/releases/download/v1.6.3/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
+Используй [готовый установщик 1.6.4](https://github.com/psiu7217/ChaosLens/releases/download/v1.6.4/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
 
 **Переход с первой версии.** До 1.5.0 встроенной проверки нет. Сначала определи путь и версию запущенной копии. Закрой старую ChaosLens через значок в трее → «Выход» и дождись завершения процесса. Если меню доступно только пользователю, попроси его выйти из ChaosLens, затем продолжи. Удалять переносную папку, настройки или кэш не нужно. После установки запускай экземпляр из меню «Пуск». Проверь, что остался один процесс из `%LOCALAPPDATA%\Programs\ChaosLens`.
 
@@ -18,7 +18,7 @@ if (![Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.
 $root = Join-Path $env:LOCALAPPDATA 'Programs\ChaosLens'
 $exe = Join-Path $root 'ChaosLens.exe'
 $status = Join-Path $env:LOCALAPPDATA 'ChaosLens\status.txt'
-$minimum = [version]'1.6.3.0'
+$minimum = [version]'1.6.4.0'
 $running = @(Get-Process -Name ChaosLens -ErrorAction SilentlyContinue)
 if ($running) {
     $running | Select-Object Id, Path, @{Name='Version'; Expression={$_.MainModule.FileVersionInfo.ProductVersion}}
@@ -28,7 +28,7 @@ if ($running) {
 } else {
     $version = if (Test-Path -LiteralPath $exe) { (Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw }
     if (!$version -or $version -lt $minimum -or !(Test-Path -LiteralPath "$root\market.zip")) {
-        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.6.3/ChaosLens-Setup.exe'
+        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.6.4/ChaosLens-Setup.exe'
         $setup = Join-Path $env:TEMP ("ChaosLens-Setup-" + [guid]::NewGuid() + ".exe")
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $setup
         $result = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
@@ -78,6 +78,8 @@ Get-Content -LiteralPath $status
 # Проверка без сборки дистрибутива
 dotnet run --project tests -c Release
 
+# В tests/waystone-ru.txt есть пример волшебного путевого камня T15.
+# Локальные тесты сверяют фильтры с примером и имитируют ответы Trade 2.
 # Проверка отрисовки, подсказок, прокрутки и кнопок без игры
 dotnet run --project tests -c Release -- --cards "$env:TEMP\ChaosLens-preview"
 
