@@ -18,6 +18,7 @@ public partial class Card
     };
 
     internal Action<Point, bool>? OnMove;
+    internal Action? OnCheckUpdates;
     internal Action? OnUpdate;
     internal bool Pinned { get; private set; }
     internal bool ShowingRewards => current.Rewards.Length != 0;
@@ -27,6 +28,7 @@ public partial class Card
 
     void InitInteraction()
     {
+        CheckButton.ToolTip = $"Проверить обновления ChaosLens  ·  установлена {AppUpdates.Current}";
         Grip.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount != 1) return;
@@ -79,14 +81,25 @@ public partial class Card
         }
     }
 
-    internal void SetUpdate(Version? version, int progress)
+    internal void SetUpdate(Version? version, int progress, string? message = null, bool checking = false)
     {
-        Visible(UpdateBox, version != null);
-        UpdateText.Text = progress < 0 ? $"Доступна версия {version}" : $"Загрузка версии {version}   ·   {progress}%";
-        UpdateButton.IsEnabled = progress < 0;
+        bool offer = version != null && message == null;
+        Visible(UpdateBox, offer || message != null);
+        Visible(UpdateButton, offer);
+        CheckButton.IsEnabled = !checking && progress < 0;
+        CheckButton.Opacity = CheckButton.IsEnabled ? 1 : .45;
+        UpdateText.Text = version switch
+        {
+            null => message ?? "",
+            _ when message != null => message,
+            _ when progress < 0 => $"Доступна версия {version}",
+            _ => $"Загрузка версии {version}   ·   {progress}%"
+        };
+        UpdateButton.IsEnabled = offer && progress < 0;
         UpdateButton.Content = progress < 0 ? "Обновить" : "Загрузка…";
         UpdateButton.ToolTip = "Скачать с GitHub, установить и перезапустить ChaosLens";
     }
 
+    void CheckUpdatesClick(object sender, RoutedEventArgs e) => OnCheckUpdates?.Invoke();
     void UpdateClick(object sender, RoutedEventArgs e) => OnUpdate?.Invoke();
 }

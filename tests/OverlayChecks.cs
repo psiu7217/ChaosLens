@@ -109,15 +109,32 @@ internal static class OverlayChecks
                 Save("example-hover");
                 if (!card.ChartLegend.Text.Contains("из 12")) throw new Exception("no histogram detail");
                 card.InspectChart(null);
-                card.SetUpdate(new(1, 6, 0), -1);
+                if (card.TitleText.FontFamily.Source != "Segoe UI" || card.Amount.FontFamily.Source != "Segoe UI" ||
+                    card.Side.FontFamily.Source != "Segoe UI") throw new Exception("inconsistent card font");
+                int checks = 0, installs = 0;
+                card.OnCheckUpdates = () => checks++;
+                card.OnUpdate = () => installs++;
+                card.CheckButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (checks != 1 || installs != 0 || card.Pinned) throw new Exception("check must not install or pin");
+                var newer = new Version(1, 7, 0);
+                card.SetUpdate(newer, -1, "Проверяю обновления на GitHub…", checking: true);
+                if (card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Visible ||
+                    card.UpdateButton.Visibility != Visibility.Collapsed) throw new Exception("check in progress");
+                card.SetUpdate(null, -1, $"Установлена последняя версия  ·  {AppUpdates.Current}");
+                Save("up-to-date");
+                if (!card.CheckButton.IsEnabled || card.UpdateButton.Visibility != Visibility.Collapsed)
+                    throw new Exception("no installer for current version");
+                card.SetUpdate(newer, -1);
                 Save("new-release");
-                bool clicked = false;
-                card.OnUpdate = () => clicked = true;
+                if (card.UpdateButton.Visibility != Visibility.Visible || !card.UpdateButton.IsEnabled || installs != 0)
+                    throw new Exception("offer requires confirmation");
                 card.UpdateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (!clicked) throw new Exception("update action");
-                card.SetUpdate(new(1, 6, 0), 41);
-                if (card.UpdateButton.IsEnabled || !card.UpdateText.Text.Contains("41%")) throw new Exception("update progress");
+                if (installs != 1 || checks != 1) throw new Exception("update action");
+                card.SetUpdate(newer, 41);
+                if (card.CheckButton.IsEnabled || card.UpdateButton.IsEnabled || !card.UpdateText.Text.Contains("41%"))
+                    throw new Exception("update progress");
                 card.SetUpdate(null, -1);
+                if (!card.CheckButton.IsEnabled || card.UpdateBox.Visibility != Visibility.Collapsed) throw new Exception("reset check");
                 card.Paint(CurrencyQuote());
                 Save("currency");
                 card.InspectChart(card.Chart.ActualWidth - 1);

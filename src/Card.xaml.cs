@@ -50,7 +50,7 @@ public partial class Card : Window
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
-            var s = new TextBlock { Text = (k.Secondary ? "◇ " : "") + k.Summary, FontSize = 12, Foreground = Ink(k.Secondary ? "#B7D7CA" : "#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var s = new TextBlock { Text = (k.Secondary ? "◇ " : "") + k.Summary, FontSize = 13, Foreground = Ink(k.Secondary ? "#B7D7CA" : "#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
             Chips.Children.Add(new Border
             {
                 Background = Ink("#24201D"),
@@ -99,7 +99,7 @@ public partial class Card : Window
         var unit = new TextBlock
         {
             Text = row.Unit > 0 ? Price(row.Unit) + " / шт." : "Нет котировки",
-            FontSize = 12,
+            FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = Ink("#C7B79E")
         };
@@ -109,7 +109,7 @@ public partial class Card : Window
         {
             Text = row.Total > 0 ? "≈ " + Price(row.Total) + (row.Indirect ? " *" : "") : "Нет суммы",
             FontWeight = FontWeights.SemiBold,
-            FontFamily = new FontFamily("Cambria"), FontSize = 23,
+            FontSize = 22,
             Foreground = Ink(row.Best ? "#9DE3B1" : "#F5D49C")
         });
         cell.Children.Add(amounts);
@@ -130,7 +130,7 @@ public partial class Card : Window
         var value = new TextBlock
         {
             Text = Rate.Format(rate.Amount * count),
-            FontFamily = new FontFamily("Cambria"), FontSize = count == 1 ? 29 : 23,
+            FontSize = count == 1 ? 28 : 22,
             Foreground = Ink(count == 1 ? "#FFE3A7" : "#97D7B3"),
             FontWeight = FontWeights.SemiBold
         };
@@ -145,7 +145,7 @@ public partial class Card : Window
         {
             Text = rate.Label + (hourly && rate.Converted ? " *" : ""),
             FontWeight = FontWeights.Bold,
-            FontSize = 11,
+            FontSize = 12,
             Foreground = Ink(rate.Id == "chaos" ? "#F7D59A" : rate.Id == "divine" ? "#C9BCFF" : "#ADCCF2")
         });
         cell.ToolTip = hourly && !rate.Converted ? "В этой паре обменяли " + Rate.Format(rate.Units) + " шт. за час" : "Расчёт по курсам других пар";

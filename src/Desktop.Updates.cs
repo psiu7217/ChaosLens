@@ -7,7 +7,8 @@ internal sealed partial class Desktop
 {
     ReleaseInfo? available;
     CancellationTokenSource? updateTask;
-    long nextUpdateCheck;
+    long nextUpdateCheck, updateStatusUntil;
+    bool manualCheck;
     int downloadPercent = -1;
 
     void AddUpdateMenu()
@@ -32,14 +33,28 @@ internal sealed partial class Desktop
         }).Enabled = !options.Offline && (updateTask == null || downloadPercent >= 0);
     }
 
-    void UpdateBanner()
+    void UpdateBanner(string? message = null, bool checking = false)
     {
-        card.SetUpdate(options.Offline ? null : available?.Version, downloadPercent);
+        updateStatusUntil = message != null && !checking ? Environment.TickCount64 + 6000 : 0;
+        card.SetUpdate(options.Offline ? null : available?.Version, downloadPercent, message, checking);
         if (card.IsVisible && !card.Dragging) FitAtCurrentPosition();
     }
 
     async void CheckUpdates(bool manual)
     {
+        if (downloadPercent >= 0 || updateTask?.IsCancellationRequested == true) return;
+        if (manual)
+        {
+            if (!card.IsVisible) Recall();
+            if (options.Offline)
+            {
+                UpdateBanner("Отключи «Работать офлайн» в меню трея.");
+                return;
+            }
+            manualCheck = true;
+            UpdateBanner("Проверяю обновления на GitHub…", checking: true);
+        }
+        // A click during the automatic startup check shares the in-flight request.
         if (updateTask != null || options.Offline) return;
         using var cts = new CancellationTokenSource();
         updateTask = cts;
@@ -51,16 +66,20 @@ internal sealed partial class Desktop
             nextUpdateCheck = Environment.TickCount64 + 12 * 3_600_000L;
             bool changed = release?.Version != available?.Version;
             available = release;
-            if (changed) UpdateBanner();
-            if (release != null && (manual || changed))
-            {
-                if (manual && !card.IsVisible) Recall();
+            if (manualCheck || changed)
+                UpdateBanner(manualCheck && release == null ? $"Установлена последняя версия  ·  {AppUpdates.Current}" : null);
+            if (release != null && changed && !card.IsVisible)
                 Notify($"Доступна версия {release.Version}. Нажми «Обновить» в карточке или в меню трея.");
-            }
-            else if (manual) Notify("Установлена последняя версия ChaosLens  " + AppUpdates.Current);
         }
-        catch (Exception) { if (manual && !cts.IsCancellationRequested) Notify("Не удалось проверить релиз GitHub. Повтори позже."); }
-        finally { updateTask = null; }
+        catch (Exception)
+        {
+            if (manualCheck && !cts.IsCancellationRequested)
+            {
+                available = null;
+                UpdateBanner("Не удалось проверить GitHub. Повтори позже.");
+            }
+        }
+        finally { manualCheck = false; updateTask = null; }
     }
 
     async void InstallUpdate()

@@ -83,6 +83,7 @@ internal sealed partial class Desktop : IDisposable
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
         card.OnDismiss = Cancel;
         card.OnMove = Move;
+        card.OnCheckUpdates = () => CheckUpdates(true);
         card.OnUpdate = InstallUpdate;
         tray = new Forms.NotifyIcon
         {
@@ -195,9 +196,10 @@ internal sealed partial class Desktop : IDisposable
             if (!runeRegistered) Notify("Shift+" + KeyName + " занята. Выбери другую клавишу в меню ChaosLens.");
             if (!registered) { failed = true; Notify(KeyName + " занята. Выбери другую клавишу в меню ChaosLens."); }
         }
+        if (updateStatusUntil != 0 && now >= updateStatusUntil) UpdateBanner();
         if (card.IsVisible)
         {
-            if (card.IsMouseOver || card.Dragging) deadline = Math.Max(deadline, now + 8000);
+            if (card.IsMouseOver || card.Dragging || manualCheck) deadline = Math.Max(deadline, now + 8000);
             if (!card.Dragging && (now > deadline && !card.Pinned || gameCard && !game)) { card.Hide(); Cancel(); }
         }
         if (now > nextUpdateCheck && options.CheckUpdates && !options.Offline && updateTask == null) CheckUpdates(false);
