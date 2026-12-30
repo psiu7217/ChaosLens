@@ -50,7 +50,7 @@ internal static class Windows
     }
 }
 
-internal sealed class Desktop : IDisposable
+internal sealed partial class Desktop : IDisposable
 {
     const int Id = 0x434C;
     const int RuneId = Id + 1;
@@ -62,7 +62,8 @@ internal sealed class Desktop : IDisposable
     readonly string config = Path.Combine(Home, "settings.json");
     readonly TradeCache cache = new(Path.Combine(Home, Slug, "trade-cache.json"));
     readonly JsonSerializerOptions json = new() { WriteIndented = true };
-    sealed record Settings(int Key = 3, bool Offline = false, bool Auto = true, bool AutoRunes = true);
+    internal sealed record Settings(int Key = 3, bool Offline = false, bool Auto = true, bool AutoRunes = true,
+        bool CheckUpdates = true, CardPosition? Position = null);
     Settings options = new();
     IntPtr focus;
     bool game, registered, failed, checking, gameCard, runeRegistered;
@@ -81,6 +82,8 @@ internal sealed class Desktop : IDisposable
         Windows.NoActivate(handle);
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
         card.OnDismiss = Cancel;
+        card.OnMove = Move;
+        card.OnUpdate = InstallUpdate;
         tray = new Forms.NotifyIcon
         {
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
@@ -90,6 +93,7 @@ internal sealed class Desktop : IDisposable
         };
         tray.DoubleClick += (_, _) => Recall();
         menu.Opening += (_, _) => BuildMenu();
+        AppUpdates.CleanUp();
         timer.Tick += (_, _) => Tick();
         timer.Start();
         State("waiting");
@@ -105,12 +109,18 @@ internal sealed class Desktop : IDisposable
     void BuildMenu()
     {
         menu.Items.Clear();
-        menu.Items.Add("ChaosLens   /   " + League).Enabled = false;
+        menu.Items.Add("ChaosLens  " + AppUpdates.Current + "   /   " + League).Enabled = false;
         menu.Items.Add(registered ? KeyName + "  ·  готово" : failed ? KeyName + "  ·  занята, выбери другую" : KeyName + "  ·  ожидаю PoE 2").Enabled = false;
         menu.Items.Add("Shift+" + KeyName + (game && !runeRegistered ? "  ·  занята" : "  ·  сравнить рунотворческие награды")).Enabled = false;
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Последняя оценка", null, (_, _) => Recall());
+        menu.Items.Add("Пример карточки", null, (_, _) => Show(Card.Example(), false));
         menu.Items.Add("Оценить предмет из буфера", null, (_, _) => Read(false));
+        menu.Items.Add("Сбросить положение окна", null, (_, _) =>
+        {
+            options = options with { Position = null }; Store();
+            if (card.IsVisible) PositionCard();
+        }).Enabled = options.Position != null;
         var shortcuts = new Forms.ToolStripMenuItem("Клавиша оценки");
         foreach (int n in new[] { 2, 3, 4, 5, 6, 7, 9, 10, 11 })
         {
@@ -122,12 +132,19 @@ internal sealed class Desktop : IDisposable
         autoRunes.Click += (_, _) => { options = options with { AutoRunes = !options.AutoRunes }; Store(); };
         menu.Items.Add(autoRunes);
         var offline = new Forms.ToolStripMenuItem("Работать офлайн") { Checked = options.Offline };
-        offline.Click += (_, _) => { Cancel(); card.Hide(); options = options with { Offline = !options.Offline }; Store(); };
+        offline.Click += (_, _) =>
+        {
+            Cancel(); card.Hide(); options = options with { Offline = !options.Offline }; Store();
+            if (options.Offline) updateTask?.Cancel();
+            nextUpdateCheck = 0;
+            UpdateBanner();
+        };
         menu.Items.Add(offline);
         var auto = new Forms.ToolStripMenuItem("Проверять базу раз в сутки") { Checked = options.Auto };
         auto.Click += (_, _) => { options = options with { Auto = !options.Auto }; Store(); };
         menu.Items.Add(auto);
         menu.Items.Add(checking ? "База обновляется…" : "Обновить базу редких вещей", null, (_, _) => Refresh(true)).Enabled = !checking && !options.Offline;
+        AddUpdateMenu();
         menu.Items.Add("Инструкция", null, (_, _) =>
         {
             string path = Path.Combine(AppContext.BaseDirectory, "README.md");
@@ -139,7 +156,9 @@ internal sealed class Desktop : IDisposable
     }
     void Store()
     {
-        Save(config, JsonSerializer.Serialize(options, json)); tray.Text = "ChaosLens  ·  " + KeyName;
+        try { Save(config, JsonSerializer.Serialize(options, json)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notify("Не удалось сохранить настройки."); }
+        tray.Text = "ChaosLens  ·  " + KeyName;
     }
     void Recall() => Show(last ?? new Quote { Name = "ChaosLens  ·  " + KeyName, Base = "Оценка предметов для PoE 2", Details = "Наведи мышь на предмет и нажми " + KeyName + ". Игра скопирует описание в буфер обмена.", Extra = "Shift+" + KeyName + " сравнивает награды в списке слева. Независимый проект, не связан с GGG." }, false);
     void Notify(string msg) => tray.ShowBalloonTip(4500, "ChaosLens", msg, Forms.ToolTipIcon.Info);
@@ -178,9 +197,10 @@ internal sealed class Desktop : IDisposable
         }
         if (card.IsVisible)
         {
-            if (card.IsMouseOver) deadline = now + 8000;
-            if (now > deadline || gameCard && !game) { card.Hide(); Cancel(); }
+            if (card.IsMouseOver || card.Dragging) deadline = Math.Max(deadline, now + 8000);
+            if (!card.Dragging && (now > deadline && !card.Pinned || gameCard && !game)) { card.Hide(); Cancel(); }
         }
+        if (now > nextUpdateCheck && options.CheckUpdates && !options.Offline && updateTask == null) CheckUpdates(false);
         if (now > nextCheck && !checking && options.Auto && !options.Offline)
         {
             nextCheck = now + 3600000;
@@ -260,20 +280,11 @@ internal sealed class Desktop : IDisposable
         gameCard = fromGame;
         deadline = Environment.TickCount64 + 14000;
         card.Paint(q, q.Rewards.Length > 0 ? "Shift+" + KeyName : KeyName);
-        var p = Forms.Cursor.Position;
-        var a = Forms.Screen.FromPoint(p).WorkingArea;
-        // First move to the target display so WPF can adapt to its DPI.
-        Windows.SetWindowPos(handle, new IntPtr(-1), a.Left + 15, a.Top + 15, 0, 0, 0x11);
-        if (!card.IsVisible) card.Show();
-        card.UpdateLayout();
-        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(card);
-        var width = (int)(card.Width * dpi.DpiScaleX);
-        int x = q.Rewards.Length == 0 && p.X > a.Left + a.Width / 2 ? a.Left + 24 : a.Right - width - 24;
-        int y = a.Top + Math.Max(12, (a.Height - (int)(card.ActualHeight * dpi.DpiScaleY)) / 2 - 40);
-        Windows.SetWindowPos(handle, new IntPtr(-1), x, y, 0, 0, 0x11);
+        if (!card.Dragging) PositionCard();
     }
     public void Dispose()
     {
+        updateTask?.Cancel();
         Cancel(); timer.Stop(); Release(); State("stopped"); tray.Visible = false; tray.Dispose(); menu.Dispose();
     }
 }

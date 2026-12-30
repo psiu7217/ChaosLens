@@ -1,7 +1,8 @@
 Unicode true
 !include "x64.nsh"
 !include "LogicLib.nsh"
-!define VERSION "1.4.0"
+!include "FileFunc.nsh"
+!define VERSION "1.5.0"
 !define SOURCE "..\artifacts\win-x64"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChaosLens"
 
@@ -56,6 +57,23 @@ FunctionEnd
 
 Section
   SetShellVarContext current
+  ; An in-app update starts setup just before the old tray process exits.
+  ${GetParameters} $2
+  StrCmp $2 "/UPDATE" 0 install
+  ${If} ${FileExists} "$INSTDIR\ChaosLens.exe"
+    StrCpy $1 40
+    waitForExit:
+    ClearErrors
+    FileOpen $0 "$INSTDIR\ChaosLens.exe" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      Goto install
+    ${EndIf}
+    Sleep 150
+    IntOp $1 $1 - 1
+    IntCmp $1 0 install install waitForExit
+  ${EndIf}
+  install:
   !insertmacro CheckClosed
   SetOutPath "$INSTDIR"
   File "${SOURCE}\ChaosLens.exe"
@@ -64,6 +82,7 @@ Section
   File "${SOURCE}\LICENSE"
   SetOutPath "$INSTDIR\docs"
   File "${SOURCE}\docs\equipment.png"
+  File "${SOURCE}\docs\currency.png"
   File "${SOURCE}\docs\runeshapes.png"
   SetOutPath "$INSTDIR\licenses"
   File "${SOURCE}\licenses\*.txt"
@@ -92,6 +111,7 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\docs\equipment.png"
+  Delete "$INSTDIR\docs\currency.png"
   Delete "$INSTDIR\docs\runeshapes.png"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\licenses\dotnet-desktop.txt"

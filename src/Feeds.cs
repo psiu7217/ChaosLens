@@ -22,7 +22,7 @@ public static class Feeds
     static readonly SemaphoreSlim Gate = new(1, 1);
     static readonly Dictionary<string, DateTimeOffset> Retry = new();
     static readonly string Root = Path.Combine(Home, Slug);
-    static Feeds() { Http.DefaultRequestHeaders.UserAgent.ParseAdd("ChaosLens/1.4 (personal Windows price checker; local operator)"); }
+    static Feeds() { Http.DefaultRequestHeaders.UserAgent.ParseAdd($"ChaosLens/{AppUpdates.Current} (personal Windows price checker; local operator)"); }
     public static string? Category(Item i)
     {
         if (i.Kind == "unique") return i.Category switch

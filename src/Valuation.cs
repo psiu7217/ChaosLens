@@ -13,6 +13,7 @@ public class Quote
     public double? Value, Quick, QuickEx;
     public KeyStat[] Keys = [];
     public double[] Prices = [];
+    public RateSample[] History = [];
     public string[] Examples = [];
     public bool Caution => Reason != "";
     public string Headline => Rates.Length > 0 ? string.Join("  ·  ", Rates.Select(r => Rate.Format(r.Amount) + " " + r.Label)) :

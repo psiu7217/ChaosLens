@@ -14,6 +14,7 @@ public record Rate(string Id, double Amount, bool Converted, double Units = 0)
     }
 }
 public sealed record Turnover(double Units, double Paid);
+public sealed record RateSample(long End, Rate Rate);
 public sealed record ExchangeBook(long End, Dictionary<string, Dictionary<string, Turnover>> Pairs, int Version = 1)
 {
     public DateTimeOffset Stamp => DateTimeOffset.FromUnixTimeSeconds(End);
@@ -123,7 +124,7 @@ public static class Exchange
             try
             {
                 using var msg = new HttpRequestMessage(HttpMethod.Get, "https://web.poecdn.com/api/currency-exchange/poe2/" + (end - 3600));
-                msg.Headers.UserAgent.ParseAdd("ChaosLens/1.4 (Windows; on-demand exchange prices)");
+                msg.Headers.UserAgent.ParseAdd($"ChaosLens/{AppUpdates.Current} (Windows; on-demand exchange prices)");
                 using var response = await Http.SendAsync(msg, cancel);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -212,16 +213,34 @@ public static class Exchange
             if (values.Length > 1 && values.Max() > values.Min() * 1.25) q.Reason = "Курсы в разных парах заметно расходятся. Сравни заявки перед обменом.";
         }
         if (rates.Any(r => r.Converted)) q.Foot += "    ·    * пересчёт";
-        var history = new List<string>();
-        for (int n = 0; includeHistory && n < 24 && history.Count < 6; n++)
-        {
-            var entry = n == 0 ? book : Load(book.End - 3600 * n);
-            if (entry == null) continue;
-            string text = string.Join("    ·    ", Rates(it.Tag, entry).Where(r => !r.Converted).Select(r => Rate.Format(r.Amount) + " " + (r.Id == "chaos" ? "c" : r.Id == "divine" ? "div" : "ex")));
-            if (text != "") history.Add(entry.Period + "   " + text);
-        }
-        if (history.Count >= 2) q.Examples = history.ToArray();
+        if (includeHistory) AttachHistory(q, it.Tag, book, Load);
         q.Hourly = true;
         return q;
+    }
+
+    internal static void AttachHistory(Quote q, string id, ExchangeBook book, Func<long, ExchangeBook?> load)
+    {
+        var history = new List<string>();
+        var samples = new List<RateSample>();
+        for (int n = 0; n < 24; n++)
+        {
+            long end = book.End - 3600 * n;
+            var entry = n == 0 ? book : load(end);
+            if (entry == null || entry.End != end) continue;
+            var direct = Rates(id, entry).Where(r => !r.Converted && double.IsFinite(r.Amount) && r.Amount > 0).ToArray();
+            if (direct.Length == 0) continue;
+            samples.AddRange(direct.Select(r => new RateSample(end, r)));
+            if (history.Count < 6)
+            {
+                string text = string.Join("    ·    ", direct.Select(r => Rate.Format(r.Amount) + " " + (r.Id == "chaos" ? "c" : r.Id == "divine" ? "div" : "ex")));
+                history.Add(entry.Period + "   " + text);
+            }
+        }
+        if (history.Count >= 2) q.Examples = history.ToArray();
+        // Never join different currencies or cross rates into a single series.
+        q.History = samples.GroupBy(p => p.Rate.Id)
+            .Where(g => g.Count() >= 2 && g.First().End == book.End)
+            .OrderByDescending(g => g.Key == "chaos").ThenByDescending(g => g.Count())
+            .FirstOrDefault()?.OrderBy(p => p.End).ToArray() ?? [];
     }
 }

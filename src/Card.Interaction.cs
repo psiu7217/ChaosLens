@@ -1,0 +1,92 @@
+using System.Windows;
+using System.Windows.Input;
+using Point = System.Drawing.Point;
+using Forms = System.Windows.Forms;
+
+namespace ChaosLens;
+
+public partial class Card
+{
+    internal static Quote Example() => new()
+    {
+        Name = "Огненный след", Base = "Украшенные поножи", Source = "Пример",
+        Notice = "ДЕМО  ·  вымышленные цены", Value = 2.67, Quick = 2,
+        Prices = [2, 2.15, 2.45, 2.55, 2.67, 2.67, 2.67, 2.75, 2.8, 3, 3.25, 3.5],
+        Details = "Перетащи окно за заголовок. Позиция сохранится.",
+        Extra = "Наведи мышь на график, чтобы увидеть цены и количество лотов. Булавка отключает таймер скрытия.",
+        Foot = "Демонстрация  ·  для оценки наведи на предмет"
+    };
+
+    internal Action<Point, bool>? OnMove;
+    internal Action? OnUpdate;
+    internal bool Pinned { get; private set; }
+    internal bool ShowingRewards => current.Rewards.Length != 0;
+    internal bool Dragging => Grip.IsMouseCaptured;
+    Point dragStart, origin;
+    bool moved;
+
+    void InitInteraction()
+    {
+        Grip.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount != 1) return;
+            var pos = PointToScreen(new(0, 0));
+            origin = new((int)pos.X, (int)pos.Y);
+            dragStart = Forms.Cursor.Position;
+            moved = false;
+            e.Handled = Grip.CaptureMouse();
+        };
+        Grip.MouseMove += (_, e) =>
+        {
+            if (!Dragging) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { Grip.ReleaseMouseCapture(); return; }
+            var p = Forms.Cursor.Position;
+            int dx = p.X - dragStart.X, dy = p.Y - dragStart.Y;
+            if (!moved && Math.Abs(dx) + Math.Abs(dy) < 4) return;
+            moved = true;
+            OnMove?.Invoke(new(origin.X + dx, origin.Y + dy), false);
+        };
+        Grip.MouseLeftButtonUp += (_, _) => Grip.ReleaseMouseCapture();
+        Grip.LostMouseCapture += (_, _) =>
+        {
+            if (!moved || !IsVisible) return;
+            moved = false;
+            var p = PointToScreen(new(0, 0));
+            OnMove?.Invoke(new((int)p.X, (int)p.Y), true);
+        };
+    }
+
+    internal void LimitHeight(double maxHeight)
+    {
+        BodyScroll.MaxHeight = Math.Max(90, maxHeight - (UpdateBox.Visibility == Visibility.Visible ? 125 : 86));
+    }
+
+    void TogglePin(object sender, RoutedEventArgs e)
+    {
+        Pinned = !Pinned;
+        Pin.ToolTip = Pinned ? "Включить автоматическое скрытие" : "Оставить окно открытым";
+        if (Pinned)
+        {
+            Pin.Background = Ink("#653124");
+            Pin.BorderBrush = Ink("#CE9957");
+            Pin.Foreground = Ink("#FFE4A0");
+        }
+        else
+        {
+            Pin.ClearValue(BackgroundProperty);
+            Pin.ClearValue(BorderBrushProperty);
+            Pin.ClearValue(ForegroundProperty);
+        }
+    }
+
+    internal void SetUpdate(Version? version, int progress)
+    {
+        Visible(UpdateBox, version != null);
+        UpdateText.Text = progress < 0 ? $"Доступна версия {version}" : $"Загрузка версии {version}   ·   {progress}%";
+        UpdateButton.IsEnabled = progress < 0;
+        UpdateButton.Content = progress < 0 ? "Обновить" : "Загрузка…";
+        UpdateButton.ToolTip = "Скачать с GitHub, установить и перезапустить ChaosLens";
+    }
+
+    void UpdateClick(object sender, RoutedEventArgs e) => OnUpdate?.Invoke();
+}

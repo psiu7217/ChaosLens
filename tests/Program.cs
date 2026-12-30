@@ -4,6 +4,21 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+if (args is ["--verify-release"])
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+    var release = await AppUpdates.Check(new Version(0, 0, 0), timeout.Token) ?? throw new Exception("No release");
+    Console.WriteLine($"Downloading {release.Version} for verification only");
+    var file = await AppUpdates.Download(release, new Progress<int>(), timeout.Token);
+    Console.WriteLine($"Verified {new FileInfo(file).Length} bytes");
+    File.Delete(file);
+    return;
+}
+if (args.Length == 2 && args[0] == "--cards")
+{
+    OverlayChecks.Render(args[1]);
+    return;
+}
 if (args.Length == 2 && args[0] == "--runes")
 {
     using var image = new System.Drawing.Bitmap(args[1]);
@@ -199,4 +214,5 @@ Test(Sim(dense with { Neighbours = Enumerable.Repeat(300d, 10).ToArray(), Divine
 Test(Sim(dense with { Neighbours = Enumerable.Repeat(63d, 10).ToArray(), ChaosInEx = 21 }).Prices[0] == 3, "chaos conversion");
 await TradeChecks.Run(ru, weapon, rates, Test);
 await ExchangeChecks.Run(ru, rates, Test);
+await OverlayChecks.Run(Test);
 Console.WriteLine(checks + " checks OK.");

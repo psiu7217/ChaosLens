@@ -32,7 +32,7 @@ public sealed class TradeClient
             AllowAutoRedirect = false
         })
         { MaxResponseContentBufferSize = 3_000_000, Timeout = TimeSpan.FromSeconds(7) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("ChaosLens/1.4 (Windows; on-demand item comparison)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"ChaosLens/{AppUpdates.Current} (Windows; on-demand item comparison)");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
     void WaitUntil(string bucket, double seconds)

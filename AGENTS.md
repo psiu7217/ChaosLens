@@ -2,7 +2,7 @@
 
 ## Если пользователь просит установить программу
 
-Используй [готовый установщик 1.4.0](https://github.com/psiu7217/ChaosLens/releases/download/v1.4.0/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
+Используй [готовый установщик 1.5.0](https://github.com/psiu7217/ChaosLens/releases/download/v1.5.0/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
 
 **Вручную** достаточно открыть `ChaosLens-Setup.exe`. Он установит приложение, добавит ярлык в «Пуск» и запустит ChaosLens в трее. Автозагрузка при входе в Windows выключена.
 
@@ -21,8 +21,8 @@ if ($running) {
     $running | Select-Object Id, Path, @{Name='Version'; Expression={$_.MainModule.FileVersionInfo.ProductVersion}}
 } else {
     $version = if (Test-Path -LiteralPath $exe) { (Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw }
-    if (!$version -or $version -lt [version]'1.4.0.0' -or !(Test-Path -LiteralPath "$root\market.zip")) {
-        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.4.0/ChaosLens-Setup.exe'
+    if (!$version -or $version -lt [version]'1.5.0.0' -or !(Test-Path -LiteralPath "$root\market.zip")) {
+        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.5.0/ChaosLens-Setup.exe'
         $setup = Join-Path $env:TEMP ("ChaosLens-Setup-" + [guid]::NewGuid() + ".exe")
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $setup
         $result = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
@@ -45,12 +45,17 @@ if ($running) {
 Get-Content -LiteralPath $status
 ```
 
+## Обновление
+
+Начиная с 1.5.0 есть встроенная проверка GitHub при запуске и каждые 12 часов. Если пользователь просит обновить действующую установку, используй «Обновить» в карточке либо меню значка в трее. Программа проверяет целостность установщика и перезапускается. Для перехода с 1.4.0 сначала закрой старую копию через трей. Не запускай параллельно новую и старую копии.
+
 ## Как проверить результат
 
 - Проверь путь процесса и время записи `status.txt`. Файл может остаться от предыдущего запуска. Если запущена переносная версия, сообщи её путь. Не выдавай её за новую установку.
 - `waiting` означает, что приложение ждёт активного окна PoE 2. При закрытой игре этого достаточно. Открывать игру для проверки не требуется.
 - `F3 ready` и `Shift+F3 ready` означают, что сочетания зарегистрированы. При `conflict` или отсутствии второго сочетания в активной игре предложи выбрать другую клавишу через значок в трее. Учитывай переназначения.
 - Расскажи, как пользоваться программой. В оконном режиме или окне без рамки наведи курсор на предмет и нажми **F3**. Для сравнения видимых рунотворческих наград нажми **Shift+F3**. Для этого нужен язык распознавания Windows OCR. Не отправляй нажатия в игру для проверки.
+- Для проверки интерфейса без игры выбери в трее «Пример карточки». Перемещение за верхнюю полосу сохраняется в настройках. Кнопка с булавкой отключает автоматическое скрытие на время сеанса.
 - Сборка ориентирована на торговую лигу **Conquerors of Wraeclast**. Цена является оценкой. Статус горячей клавиши не подтверждает доступ к Trade 2.
 
 Удаление по запросу пользователя через «Параметры» → «Приложения» → ChaosLens. Личные настройки, кэш и история в `%LOCALAPPDATA%\ChaosLens` сохраняются отдельно от приложения.
@@ -62,6 +67,12 @@ Get-Content -LiteralPath $status
 ```powershell
 # Проверка без сборки дистрибутива
 dotnet run --project tests -c Release
+
+# Проверка отрисовки, подсказок, прокрутки и кнопок без игры
+dotnet run --project tests -c Release -- --cards "$env:TEMP\ChaosLens-preview"
+
+# Необязательно, скачивает и проверяет установщик последнего релиза без запуска
+dotnet run --project tests -c Release -- --verify-release
 
 # Переносная сборка, включает тесты
 .\build.ps1 -Portable

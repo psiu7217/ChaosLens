@@ -2,8 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
-using Path = System.IO.Path;
 
 namespace ChaosLens;
 
@@ -14,6 +12,8 @@ public partial class Card : Window
     public Card()
     {
         InitializeComponent();
+        InitInteraction();
+        InitChart();
         KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) HideCard(this, e); };
     }
     static void Visible(UIElement b, bool visible) => b.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -24,11 +24,10 @@ public partial class Card : Window
         current = q;
         Set(TitleText, q.Name);
         Set(BaseText, string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
-        BaseText.Foreground = Ink(q.Live || q.Hourly && q.Notice == "" ? "#81DFC4" : "#ABC0C9");
+        BaseText.Foreground = Ink(q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
         Set(Notice, q.Notice);
-        Visible(RewardScroll, q.Rewards.Length > 0);
-        RewardScroll.MaxHeight = Math.Clamp(SystemParameters.WorkArea.Height - 295, 164, 580);
-        RewardScroll.ScrollToTop();
+        Visible(Rewards, q.Rewards.Length > 0);
+        BodyScroll.ScrollToTop();
         Rewards.Children.Clear();
         foreach (var reward in q.Rewards) Rewards.Children.Add(RewardCell(reward));
         Set(Amount, q.Headline);
@@ -51,11 +50,11 @@ public partial class Card : Window
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
-            var s = new TextBlock { Text = k.Summary, FontSize = 12, Foreground = Ink("#C4DEE6"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var s = new TextBlock { Text = k.Summary, FontSize = 12, Foreground = Ink("#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
             Chips.Children.Add(new Border
             {
-                Background = Ink("#1C2C34"),
-                CornerRadius = new(5),
+                Background = Ink("#24201D"),
+                BorderBrush = Ink("#413526"), BorderThickness = new(1),
                 Margin = new(0, 0, 6, 5),
                 Padding = new(9, 5, 6, 5),
                 Child = s,
@@ -65,19 +64,19 @@ public partial class Card : Window
         Visible(Chips, q.Keys.Length > 0);
         Visible(Warning, q.Caution);
         Set(Message, q.Reason);
+        Stamp.ToolTip = q.Foot.Length > 0 ? q.Foot : null;
         Set(Stamp, q.Foot != "" ? q.Foot : "Локальный расчёт  ·  не связано с GGG");
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
         Visible(Controls, q.Trade != "" || q.Examples.Length > 0);
         Visible(More, q.Examples.Length > 0);
         Visible(Examples, false); More.Content = q.Live ? "Лоты" : q.Keys.Length == 0 ? "История" : "Аналоги";
+        More.Margin = new(q.Trade == "" && q.Strict == "" ? 0 : 7, 0, 0, 0);
         Examples.Text = q.Live ? (q.Keys.Length > 0 ? "Цена · возраст · свойства по порядку" : "Цена · возраст · база") + "\n" + string.Join("\n", q.Examples) + "\nЦены объявлений. Продажа не подтверждена." :
             q.Hourly ? "Прямые обмены за 1 шт. по часам\n" + string.Join("\n", q.Examples) :
             q.Keys.Length == 0 ? "Первая котировка дня · UTC\n" + string.Join("\n", q.Examples) :
             "Ближайшие лоты · свойства в порядке выше\n" + string.Join("\n", q.Examples) + "\nЦены снимка в ex. Продажа не подтверждена.";
-        Visible(Chart, q.Value != null && q.Prices.Length >= 4);
-        Chart.Children.Clear();
-        if (Chart.Visibility == Visibility.Visible) DrawChart(q.Prices, q.Value!.Value);
+        SetPlot(q);
     }
     static FrameworkElement RewardCell(RewardRow row)
     {
@@ -86,9 +85,9 @@ public partial class Card : Window
         var cell = new StackPanel();
         cell.Children.Add(new TextBlock
         {
-            Text = choice.Name + "  × " + count + (choice.Uncertain ? "  ?" : ""),
+            Text = (row.Best ? "◆  " : "") + choice.Name + "  × " + count + (choice.Uncertain ? "  ?" : ""),
             FontWeight = FontWeights.SemiBold,
-            Foreground = Ink("#ECF4F4"),
+            Foreground = Ink("#F8E8CE"),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 15
         });
@@ -98,7 +97,7 @@ public partial class Card : Window
             Text = row.Unit > 0 ? Price(row.Unit) + " / шт." : "Нет котировки",
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Ink("#A3BAC4")
+            Foreground = Ink("#C7B79E")
         };
         DockPanel.SetDock(unit, Dock.Right);
         amounts.Children.Add(unit);
@@ -106,19 +105,19 @@ public partial class Card : Window
         {
             Text = row.Total > 0 ? "≈ " + Price(row.Total) + (row.Indirect ? " *" : "") : "Нет суммы",
             FontWeight = FontWeights.SemiBold,
-            FontSize = 20,
-            Foreground = Ink(row.Best ? "#82E2C3" : "#F5D49C")
+            FontFamily = new FontFamily("Cambria"), FontSize = 23,
+            Foreground = Ink(row.Best ? "#9DE3B1" : "#F5D49C")
         });
         cell.Children.Add(amounts);
         return new Border
         {
             Child = cell,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(2),
             Padding = new Thickness(12, 9, 12, 10),
             Margin = new Thickness(0, 6, 0, 0),
-            Background = Ink(row.Best ? "#163630" : "#192930"),
+            Background = Ink(row.Best ? "#15291E" : "#211D19"),
             BorderThickness = new Thickness(1),
-            BorderBrush = Ink(row.Best ? "#55B89B" : "#29414D")
+            BorderBrush = Ink(row.Best ? "#659668" : "#604927")
         };
     }
     static FrameworkElement RateCell(Rate rate, int count, bool hourly)
@@ -127,8 +126,8 @@ public partial class Card : Window
         var value = new TextBlock
         {
             Text = Rate.Format(rate.Amount * count),
-            FontSize = count == 1 ? 26 : 21,
-            Foreground = Ink(count == 1 ? "#F2F9F9" : "#7FE3C3"),
+            FontFamily = new FontFamily("Cambria"), FontSize = count == 1 ? 29 : 23,
+            Foreground = Ink(count == 1 ? "#FFE3A7" : "#97D7B3"),
             FontWeight = FontWeights.SemiBold
         };
         cell.Children.Add(new Viewbox
@@ -143,31 +142,16 @@ public partial class Card : Window
             Text = rate.Label + (hourly && rate.Converted ? " *" : ""),
             FontWeight = FontWeights.Bold,
             FontSize = 11,
-            Foreground = Ink(rate.Id == "chaos" ? "#F7D59A" : rate.Id == "divine" ? "#85E0C6" : "#ADCCF2")
+            Foreground = Ink(rate.Id == "chaos" ? "#F7D59A" : rate.Id == "divine" ? "#C9BCFF" : "#ADCCF2")
         });
         cell.ToolTip = hourly && !rate.Converted ? "В этой паре обменяли " + Rate.Format(rate.Units) + " шт. за час" : "Расчёт по курсам других пар";
         return cell;
-    }
-    void DrawChart(double[] data, double estimate)
-    {
-        double min = Math.Log(Math.Min(data.First(), estimate)), max = Math.Log(Math.Max(data.Last(), estimate));
-        if (max - min < .1) { min -= .08; max += .08; }
-        int Bin(double x) => (int)Math.Clamp(Math.Round((Math.Log(x) - min) / (max - min) * 37), 0, 37);
-        int[] counts = new int[38];
-        foreach (double p in data) counts[Bin(p)]++;
-        for (int i = 0; i < 38; i++)
-        {
-            var h = counts[i] == 0 ? 2 : 5 + 16d * counts[i] / counts.Max();
-            var bar = new Rectangle { Width = 7, Height = h, RadiusX = 1, RadiusY = 1, Fill = Ink(i == Bin(estimate) ? "#F4C582" : counts[i] > 0 ? "#6BD4BA" : "#36505A") };
-            Canvas.SetLeft(bar, i * 9); Canvas.SetBottom(bar, 0); Chart.Children.Add(bar);
-        }
-        var mark = new Rectangle { Width = 2, Height = 23, Fill = Ink("#F4C582") };
-        Canvas.SetLeft(mark, Bin(estimate) * 9 + 2); Chart.Children.Add(mark);
     }
     void Toggle(object sender, RoutedEventArgs e)
     {
         bool open = Examples.Visibility != Visibility.Visible;
         Visible(Examples, open); More.Content = open ? "Скрыть" : current.Live ? "Лоты" : current.Keys.Length == 0 ? "История" : "Аналоги";
+        if (open) BodyScroll.ScrollToEnd();
     }
     void HideCard(object sender, RoutedEventArgs e) { OnDismiss?.Invoke(); Hide(); }
     void OpenWide(object sender, RoutedEventArgs e) => Go(current.Trade);
@@ -180,10 +164,11 @@ public partial class Card : Window
     }
     public void RenderFile(string path)
     {
+        Panel.Width = Width;
         Panel.Measure(new Size(Width, double.PositiveInfinity));
         var size = Panel.DesiredSize;
         Panel.Arrange(new Rect(0, 0, Width, size.Height)); Panel.UpdateLayout();
-        var bitmap = new RenderTargetBitmap((int)Width, (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)Width, (int)Math.Ceiling(Panel.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(Panel); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var s = File.Create(path); encoder.Save(s);
     }
