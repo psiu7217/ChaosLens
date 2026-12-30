@@ -2,11 +2,12 @@ namespace ChaosLens;
 
 public record KeyStat(string Key, string Label, double Roll, double Rank, string TradeId, bool Exact = false)
 {
+    public bool Secondary { get; init; }
     public double Min => Exact ? Roll : Roll < 15 ? Math.Floor(Roll * 9) / 10 : Math.Floor(Roll * .85);
     public string Summary => Label.TrimEnd('%', ' ') + "  " + Num(Roll) + (Label.EndsWith('%') ? "%" : "");
 }
 
-public static class Comparison
+public static partial class Comparison
 {
     public const string Life = "# to maximum life", Speed = "#% increased movement speed", Chaos = "#% to chaos resistance",
         Attack = "#% increased attack speed", Spirit = "# to spirit", Rarity = "#% increased rarity of items found";
@@ -44,6 +45,12 @@ public static class Comparison
         Add(Rarity, "Редкость %", 46 + it.V(Rarity) * 1.7);
         Add("#% of armour also applies to elemental damage", "Броня к стихиям %", 76);
         Add("#% increased cast speed", "Скорость чар %", 70);
+        Add("#% more spell damage", "Больше урона чар %", 80);
+        Add(Decay, "Разложение %", 71 + it.V(Decay) * .3);
+        Add(OnKill, "Мана за убийство", 36 + Math.Min(it.V(OnKill) * .3, 18));
+        foreach (var k in it.Values.Keys.Where(ExtraElement))
+            Add(k, k.Contains("fire") ? "Доп. огонь %" : k.Contains("cold") ? "Доп. холод %" :
+                k.Contains("lightning") ? "Доп. молния %" : "Доп. урон %", 62 + it.V(k) * .45);
         Add("#% increased spell damage", "Урон чар %", 50 + it.V("#% increased spell damage") * .32);
         Add("#% increased critical hit chance for spells", "Крит. чар %", 57);
         Add("#% to critical damage bonus", "Крит. урон %", 69);
@@ -51,7 +58,9 @@ public static class Comparison
         Add("#% increased maximum life", "Здоровье %", 87);
         Add("#% increased maximum energy shield", "Энерг. щит %", 73);
         Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
-        Add("# to maximum mana", "Мана", 22 + it.V("# to maximum mana") * .28, "pseudo.pseudo_total_mana");
+        if (it.Caster && it.Explicit.TryGetValue(Mana, out var rawMana))
+            Add(Mana, "Мана", 45 + rawMana * .28, it.Ids[Mana], false, rawMana);
+        else Add(Mana, "Мана", 22 + it.V(Mana) * .28, "pseudo.pseudo_total_mana");
         foreach (string a in new[] { "strength", "dexterity", "intelligence", "all attributes" })
         {
             string key = "# to " + a;
@@ -70,6 +79,7 @@ public static class Comparison
             if (it.Ids.ContainsKey(k) && (it.Category == "Jewel" || k.Contains("minion") || k.Contains("extra ")))
                 Add(k, Regex.Replace(label, @"[+\d.,%]+", "").Trim() is { Length: > 22 } t ? t[..21] + "…" : label, 45 + Math.Min(it.V(k) * .25, 18));
         }
+        if (it.Kind == "unique") return UniqueRolls(it, result);
         var sorted = result.OrderByDescending(s => s.Rank).ToArray();
         if (live)
         {
@@ -77,9 +87,8 @@ public static class Comparison
             // Smaller defence numbers are already part of the equipment filter.
             var usable = sorted.Where(s => s.TradeId != "" && s.Roll > 0)
                 .Where(s => !it.Weapon || s.Key is not ("# to strength" or "# to dexterity" or "# to intelligence") || s.Roll >= 35)
-                .Select(s => s with { Roll = TradeValue(it, s), Label = s.Key is Life or "# to maximum mana" ? s.Label + " ∑" : s.Label }).ToArray();
-            if (it.Kind == "unique")
-                return usable.Where(s => s.Rank >= 58 && !s.TradeId.StartsWith('@')).Take(2).ToArray();
+                .Select(s => s with { Roll = TradeValue(it, s), Label = s.TradeId is "pseudo.pseudo_total_life" or "pseudo.pseudo_total_mana" ? s.Label + " ∑" : s.Label }).ToArray();
+            if (BaseMatters(it)) return CasterRolls(usable);
             var main = usable.Take(3).ToList();
             foreach (var s in usable.Skip(3))
             {
@@ -95,6 +104,7 @@ public static class Comparison
     // The trade site's pseudo filters include attribute bonuses.
     public static double TradeValue(Item it, KeyStat stat)
     {
+        if (stat.TradeId.StartsWith("explicit.") && it.Explicit.TryGetValue(stat.Key, out var roll)) return roll;
         double all = it.V("# to all attributes");
         return stat.Key switch
         {
@@ -115,7 +125,8 @@ public static class Comparison
         _ => "Ур. умений"
     };
     public static double Minimum(KeyStat s, bool relaxed = false) =>
-        s.Exact ? s.Roll : relaxed ? (s.Key.StartsWith("dps_") ? Math.Ceiling(s.Roll * .91) : s.Min) : s.Key switch
+        s.Exact ? s.Roll : PerSocket(s.Key) ? Math.Max(1, Math.Floor(s.Roll * (relaxed ? .8 : .92))) :
+        relaxed ? (s.Key.StartsWith("dps_") ? Math.Ceiling(s.Roll * .91) : s.Min) : s.Key switch
         {
             "dps_total" or "dps_physical" => Math.Ceiling(s.Roll * .96),
             "aps" or "crit_chance" => Math.Floor(s.Roll * 94) / 100,
@@ -150,17 +161,26 @@ public static class Comparison
         };
         bool unique = it.Kind == "unique";
         if (it.Unid || (it.Kind != "rare" && !unique && !it.CraftBase)) return null;
+        if (Variant(it) && (keys.Count(s => PerSocket(s.Key)) < (it.English == "Morior Invictus" ? 3 : 1) ||
+            it.Explicit.Keys.Where(PerSocket).Any(k => !keys.Any(s => s.Key == k)))) return null;
         var q = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
         if (unique && !Regex.IsMatch(it.English, @"[а-яА-Я]")) q["name"] = it.English;
         if (unique && !q.ContainsKey("name")) return null;
-        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
+        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase || BaseMatters(it)) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
         if (it.CraftBase && !q.ContainsKey("type")) return null;
         if (!q.ContainsKey("type") && !q.ContainsKey("name") && (cat == "" || unique)) return null;
         var equipment = new Dictionary<string, object>();
         var stats = new List<object>();
         var types = new Dictionary<string, object> { { "rarity", new { option = it.Kind } } };
         if (it.OpenAffix) stats.Add(new { id = "pseudo.pseudo_number_of_empty_affix_mods", value = new { min = 1 }, disabled = false });
-        if (!unique || live) foreach (var s in keys.Where(s => s.TradeId != "").Take(live || it.CraftBase ? 5 : strict ? 4 : 3))
+        int level = LevelFloor(it, strict);
+        if (level > 0) types["ilvl"] = new { min = level };
+        var required = keys.Where(s => s.TradeId != "" && (!s.Secondary || strict)).Take(live || it.CraftBase || unique ? 5 : strict ? 4 : 3).ToArray();
+        // Anonymous Trade rejects the sixth stat. The exact caster base and item
+        // level still constrain the built-in skill when all five rolls are used.
+        if (it.Granted is { } granted && BaseMatters(it) && required.Count(s => !s.TradeId.StartsWith('@')) < 5)
+            stats.Add(new { id = granted.TradeId, value = new { min = granted.Roll }, disabled = false });
+        foreach (var s in required)
         {
             double min = live ? Minimum(s, relaxed) : strict ? Math.Max(s.Min, Math.Floor(s.Roll * .94)) : s.Min;
             if (live && strict && !s.Exact) min = Math.Max(min, Math.Floor(s.Roll * .96));

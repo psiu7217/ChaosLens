@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><OutputType>Exe</OutputType><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup><ProjectReference Include="../src/ChaosLens.csproj"/></ItemGroup>
-  <ItemGroup><None Update="boots-ru.txt;greatsword-ru.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>
+  <ItemGroup><None Update="boots-ru.txt;greatsword-ru.txt;wand-ru.txt;morior-ru.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>

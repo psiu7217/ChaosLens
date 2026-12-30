@@ -93,7 +93,7 @@ public static class Valuation
         {
             q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + fallback;
             if (gear && !offline) { q.Quick = null; q.QuickEx = null; }
-            if (gear && saved == null && !i.CraftBase) q.Source = i.Kind == "rare" ? "Снимок StashSage" : "Кэш poe.ninja";
+            if (gear && saved == null && !i.CraftBase && !Comparison.NeedsExactCache(i)) q.Source = i.Kind == "rare" ? "Снимок StashSage" : "Кэш poe.ninja";
             if (gear && !offline)
             {
                 var stats = Comparison.Select(i, true);
@@ -110,17 +110,28 @@ public static class Valuation
 
     public static async Task<Quote> Snapshot(Item i, bool offline = false)
     {
-        var keys = i.Kind == "rare" || i.CraftBase ? Comparison.Select(i) : [];
+        var keys = i.Kind is "rare" or "unique" || i.CraftBase ? Comparison.Select(i) : [];
         var q = new Quote
         {
             Name = Exchange.Name(i),
-            Base = i.Name == i.Base ? i.Class : i.Base,
+            Base = i.Name == i.Base ? i.Class : Comparison.Caption(i),
             Keys = keys,
             Trade = Comparison.Trade(i, keys) ?? "",
             Strict = Comparison.Trade(i, keys, true) ?? ""
         };
         if (q.Trade == q.Strict) q.Strict = "";
         if (i.Unid) { q.Reason = "Сначала опознай предмет. Скрытые свойства могут сильно влиять на цену."; return q; }
+        if (Comparison.NeedsExactCache(i))
+        {
+            q.Keys = Comparison.Select(i, true);
+            q.Trade = Comparison.Query(i, q.Keys, live: true) is { } query ? Comparison.Link(query) : "";
+            q.Strict = Comparison.Query(i, q.Keys, strict: true, live: true) is { } tight ? Comparison.Link(tight) : "";
+            if (q.Strict == q.Trade) q.Strict = "";
+            q.Source = "";
+            q.Reason = q.Trade == "" ? "Не распознаны все бонусы за гнездо. Скопируй полное описание." :
+                "Нет сохранённой цены с таким сочетанием свойств. Сравни лоты на Trade.";
+            return q;
+        }
         if (i.CraftBase)
         {
             q.Base = Crafting.BaseLine(i);

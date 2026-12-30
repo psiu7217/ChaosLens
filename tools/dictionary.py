@@ -20,13 +20,13 @@ for lang in ("ru", "en"):
         for stat in reversed(row.get("stats", [row])):
             ids = (stat.get("trade") or {}).get("ids") or {}
             ref = stat.get("ref","").lower()
-            if not ref or not any(k in ids for k in ("explicit","implicit","crafted","desecrated","fractured","rune")):
+            if not ref or not any(k in ids for k in ("explicit","implicit","crafted","desecrated","fractured","rune","skill")):
                 continue
             for match in stat.get('matchers',[]):
                 key = match.get("string","").strip().lower().replace("ё","е")
                 if not key or match.get("negate") or "\n" in key:
                     continue
-                mods.setdefault(key, [ref, (ids.get("explicit") or [""])[0]])
+                mods.setdefault(key, [ref, (ids.get("explicit") or ids.get("skill") or [""])[0]])
 for key in list(mods):
     if mods[key][0] == "#% increased rarity of items found in map" and "мап" not in key and "карт" not in key and "map" not in key:
         mods[key] = ["#% increased rarity of items found","explicit.stat_3917489142"]

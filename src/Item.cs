@@ -27,6 +27,9 @@ public class Item
     public double Quality, Aps, Armour, Evasion, Shield, Physical, Total, Crit;
     public readonly Dictionary<string, double> Values = new();
     public readonly Dictionary<string, string> Ids = new(), Labels = new();
+    public readonly Dictionary<string, double> Explicit = new();
+    public KeyStat? Granted;
+    public bool Caster => Category is "Wand" or "Staff" or "Sceptre";
     public readonly List<string> Unknown = new();
     public readonly HashSet<string> Top = new();
     public readonly Dictionary<string, double> Damage = new();
@@ -107,16 +110,17 @@ public class Item
         if (it.Category == "") it.Category = CategoryFallback(it.Class);
         if (it.Kind == "unique" && name[3] != "" && it.Category == "") it.Category = Lexicon.Item(name[3])[1];
         it.PremiumBase = Regex.IsMatch(it.BaseEn, @"^(Breach|Prismatic|Runeforged|Runemastered|Unset|Stellar|Kalandra|Golden|Solar|Lunar|Amethyst|Gold (Ring|Amulet)|Cultist)\b", RegexOptions.IgnoreCase);
-        bool inMods = false, top = false, implicitMod = false, fracturedMod = false;
+        bool inMods = false, top = false, implicitMod = false, fracturedMod = false, socketMod = false;
         foreach (var line in lines.Skip(r + header.Length + 1))
         {
             var l = Clean(line);
-            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; continue; }
+            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; socketMod = false; continue; }
             if (l.StartsWith('{'))
             {
                 inMods = true;
                 top = Regex.IsMatch(l, @"(?:уровень|tier):\s*1\)");
                 implicitMod = l.Contains("implicit") || l.Contains("собственное");
+                socketMod = l.Contains("rune") || l.Contains("руна") || l.Contains("enchant") || l.Contains("зачарован");
                 fracturedMod = l.Contains("расколот") || l.Contains("fractured");
                 if (fracturedMod) it.Fractured = true;
                 continue;
@@ -125,6 +129,7 @@ public class Item
             if (l.StartsWith("unidentified") || l.StartsWith("неопознан") || l.StartsWith("не опознано")) { it.Unid = true; continue; }
             if (l is "fractured item" or "расколотый предмет") { it.Fractured = true; continue; }
             if (l is "mirrored" or "отражено" or "освящено" or "sanctified" or "desecrated" || l.Contains("unrevealed") || l.Contains("нераскрыт")) it.Special = true;
+            l = Regex.Replace(l, @"^(?:жезл|wand|staff|посох|скипетр|sceptre):\s*(?=уровень предмета:|item level:)", "");
             var parts = l.Split(':', 2);
             if (parts.Length == 2)
             {
@@ -166,18 +171,28 @@ public class Item
                    l.StartsWith("дважды щелкните") || l.StartsWith("right click")) continue;
                 if (!inMods && !Numbers.IsMatch(l)) continue;
             }
-            else if (it.Kind is not ("rare" or "unique") || (!inMods && !l.Contains("(implicit)") && !l.Contains("(rune)"))) continue;
+            else if (it.Kind is not ("rare" or "unique")) continue;
             string clean = Tags.Replace(Ranges.Replace(l, ""), "").Trim();
             var numbers = Numbers.Matches(clean).Select(m => Number(m.Value)).ToArray();
             string pattern = Numbers.Replace(clean, "#").Replace("+#", "#");
             var matched = Lexicon.Match(pattern);
             if (matched == null)
             {
+                if (!inMods || socketMod || l.StartsWith("bonded:") || l.StartsWith("связано:")) continue;
                 if (!implicitMod && !l.Contains("(implicit)") && !l.Contains("(rune)") && it.Unknown.Count < 10) it.Unknown.Add(line);
                 continue;
             }
             string key = matched[0].Replace("+#", "#");
             double val = numbers.Length == 0 ? 1 : key.StartsWith("adds # to #") && numbers.Length >= 2 ? (numbers[0] + numbers[1]) / 2 : numbers[0];
+            if (matched[1].StartsWith("skill."))
+            {
+                if (numbers.Length == 1 && it.Caster)
+                    it.Granted = new(key, matched[1] == "skill.mana_drain" ? "Вытягивание маны" : "Ур. умения базы", val, 100, matched[1], true);
+                continue;
+            }
+            if (numbers.Length > 0 && !implicitMod && !socketMod && !l.Contains("(implicit)") && !l.Contains("(rune)") &&
+                !l.Contains("(enchant)") && !l.Contains("(руна)") && !l.Contains("(собственное)") && matched[1].StartsWith("explicit."))
+                it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;
             if (it.CraftBase)
             {
                 if (it.BaseEn == "Greatsword" && key == "#% increased melee strike range with this weapon") continue;

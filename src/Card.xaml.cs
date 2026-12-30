@@ -50,7 +50,7 @@ public partial class Card : Window
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
-            var s = new TextBlock { Text = k.Summary, FontSize = 12, Foreground = Ink("#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var s = new TextBlock { Text = (k.Secondary ? "◇ " : "") + k.Summary, FontSize = 12, Foreground = Ink(k.Secondary ? "#B7D7CA" : "#DCC7AF"), TextTrimming = TextTrimming.CharacterEllipsis };
             Chips.Children.Add(new Border
             {
                 Background = Ink("#24201D"),
@@ -58,7 +58,8 @@ public partial class Card : Window
                 Margin = new(0, 0, 6, 5),
                 Padding = new(9, 5, 6, 5),
                 Child = s,
-                ToolTip = k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label
+                ToolTip = k.Secondary ? k.Summary + " · дополнительное сходство, в строгом поиске обязательно" :
+                    k.TradeId != "" ? k.Label + "   ≥ " + Num(q.Live ? Comparison.Minimum(k, q.Relaxed) : k.Min) : k.Label
             });
         }
         Visible(Chips, q.Keys.Length > 0);
@@ -68,11 +69,13 @@ public partial class Card : Window
         Set(Stamp, q.Foot != "" ? q.Foot : "Локальный расчёт  ·  не связано с GGG");
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
+        Exact.Content = q.Keys.Any(k => k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
+        Exact.ToolTip = q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";
         Visible(Controls, q.Trade != "" || q.Examples.Length > 0);
         Visible(More, q.Examples.Length > 0);
         Visible(Examples, false); More.Content = q.Live ? "Лоты" : q.Keys.Length == 0 ? "История" : "Аналоги";
         More.Margin = new(q.Trade == "" && q.Strict == "" ? 0 : 7, 0, 0, 0);
-        Examples.Text = q.Live ? (q.Keys.Length > 0 ? "Цена · возраст · свойства по порядку" : "Цена · возраст · база") + "\n" + string.Join("\n", q.Examples) + "\nЦены объявлений. Продажа не подтверждена." :
+        Examples.Text = q.Live ? (q.Keys.Length > 0 ? "Цена · возраст · ур. · свойства по порядку" : "Цена · возраст · ур. · база") + "\n" + string.Join("\n", q.Examples) + "\nЦены объявлений. Продажа не подтверждена." :
             q.Hourly ? "Прямые обмены за 1 шт. по часам\n" + string.Join("\n", q.Examples) :
             q.Keys.Length == 0 ? "Первая котировка дня · UTC\n" + string.Join("\n", q.Examples) :
             "Ближайшие лоты · свойства в порядке выше\n" + string.Join("\n", q.Examples) + "\nЦены снимка в ex. Продажа не подтверждена.";

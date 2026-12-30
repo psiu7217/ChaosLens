@@ -2,7 +2,7 @@
 
 ## Если пользователь просит установить программу
 
-Используй [готовый установщик 1.5.0](https://github.com/psiu7217/ChaosLens/releases/download/v1.5.0/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
+Используй [готовый установщик 1.6.0](https://github.com/psiu7217/ChaosLens/releases/download/v1.6.0/ChaosLens-Setup.exe) для Windows x64, начиная с Windows 10 версии 2004 (сборка 19041). Установка выполняется для текущего пользователя. .NET входит в поставку. Для обычной установки не нужны Git, SDK, Python, ключи или авторизация в игре. Установщик без цифровой подписи. Оставь защитные настройки Windows без изменений.
 
 **Вручную** достаточно открыть `ChaosLens-Setup.exe`. Он установит приложение, добавит ярлык в «Пуск» и запустит ChaosLens в трее. Автозагрузка при входе в Windows выключена.
 
@@ -21,8 +21,8 @@ if ($running) {
     $running | Select-Object Id, Path, @{Name='Version'; Expression={$_.MainModule.FileVersionInfo.ProductVersion}}
 } else {
     $version = if (Test-Path -LiteralPath $exe) { (Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw }
-    if (!$version -or $version -lt [version]'1.5.0.0' -or !(Test-Path -LiteralPath "$root\market.zip")) {
-        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.5.0/ChaosLens-Setup.exe'
+    if (!$version -or $version -lt [version]'1.6.0.0' -or !(Test-Path -LiteralPath "$root\market.zip")) {
+        $url = 'https://github.com/psiu7217/ChaosLens/releases/download/v1.6.0/ChaosLens-Setup.exe'
         $setup = Join-Path $env:TEMP ("ChaosLens-Setup-" + [guid]::NewGuid() + ".exe")
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $setup
         $result = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden

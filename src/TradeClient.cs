@@ -5,7 +5,11 @@ namespace ChaosLens;
 
 // Manual item lookup using the search + fetch flow published by Exiled Exchange 2.
 // No account session, background searches, HTML scraping, or retry on refusal.
-public sealed record Listing(string Seller, double Amount, string Currency, DateTimeOffset Indexed, string Base, double[] Rolls);
+public sealed record Listing(string Seller, double Amount, string Currency, DateTimeOffset Indexed, string Base, double[] Rolls)
+{
+    public int Level { get; init; }
+    public string Advantage { get; init; } = "";
+}
 public sealed record SearchPage(string Id, int Total, string[] Ids, KeyStat[]? Broadened = null);
 public sealed class TradeUnavailable(string reason) : Exception(reason)
 {
@@ -104,6 +108,8 @@ public sealed class TradeClient
             if (!response.IsSuccessStatusCode)
             {
                 if (code is >= 400 and < 500) WaitUntil(bucket, 30);
+                if (code is 400 or 422 && (await response.Content.ReadAsStringAsync(cancel)).Contains("Query is too complex", StringComparison.OrdinalIgnoreCase))
+                    throw new TradeUnavailable("Trade отклонил слишком сложный поиск");
                 throw new TradeUnavailable(code switch
                 {
                     401 or 403 => "Trade ограничил доступ",
@@ -145,16 +151,19 @@ public sealed class TradeClient
             // Only if there cannot be three distinct sellers. No repeat after a failed request.
             if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase)
             {
-                var fewer = item.Kind == "unique" ? Array.Empty<KeyStat>() :
-                    stats.Length > 2 && !stats[^1].Exact ? stats[..^1] : stats;
+                var fewer = Comparison.Relax(item, stats);
                 var wide = Comparison.Query(item, fewer, live: true, relaxed: true);
                 var next = resume.GetValueOrDefault("search") - clock();
                 if (wide != null && !JsonNode.DeepEquals(wide, query) && next.TotalSeconds <= 2.1 &&
                    resume.GetValueOrDefault("all") <= clock())
                 {
                     if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
-                    page = (await Search(wide, cancel)) with { Broadened = fewer };
-                    stats = fewer;
+                    var wider = await Search(wide, cancel);
+                    if (wider.Ids.Length > page.Ids.Length)
+                    {
+                        page = wider with { Broadened = fewer };
+                        stats = fewer;
+                    }
                 }
             }
             var results = new List<Listing>();
@@ -168,23 +177,26 @@ public sealed class TradeClient
         finally { gate.Release(); }
     }
 
-    static double[] Rolls(JsonObject data, KeyStat[] stats, bool crafting)
+    static double[] Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage)
     {
+        advantage = "";
         if (stats.Length == 0) return [];
         // Trade descriptions carry formatting links such as [Resistances|Cold Resistance].
         var lines = new List<string>();
         foreach (var key in new[] { "explicitMods", "implicitMods", "runeMods", "fracturedMods", "desecratedMods", "craftedMods", "enchantMods" })
         {
-            if (crafting && key is "implicitMods" or "runeMods" or "enchantMods") continue;
+            if ((target.CraftBase || target.Kind == "unique") && key is "implicitMods" or "runeMods" or "enchantMods") continue;
             if (data[key] is not JsonArray mods) continue;
             foreach (var mod in mods)
             {
                 var text = mod is JsonObject ? mod["description"]?.ToString() : mod?.ToString();
                 if (string.IsNullOrWhiteSpace(text)) continue;
-                lines.Add(Regex.Replace(text, @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1"));
+                string tag = key switch { "runeMods" => " (rune)", "implicitMods" => " (implicit)", "enchantMods" => " (enchant)", _ => "" };
+                lines.Add(Regex.Replace(text, @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1") + tag);
             }
         }
         var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] + "\n--------\nItem Level: 80\n--------\n" + string.Join('\n', lines));
+        if (Comparison.BaseMatters(target)) advantage = Comparison.Advantage(target, other);
         var extended = data["extended"] as JsonObject;
         var properties = new Dictionary<string, double>();
         if (data["properties"] is JsonArray props)
@@ -213,6 +225,7 @@ public sealed class TradeClient
         {
             var stat = stats[j];
             if (stat.TradeId == "@ilvl") { values[j] = Feed.Read(data["ilvl"]); continue; }
+            if (stat.TradeId == "@rune_sockets" && data["sockets"] is JsonArray sockets) { values[j] = sockets.Count; continue; }
             values[j] = stat.TradeId.StartsWith('@') ? Feed.Read(extended?[stat.TradeId[1..]]) : Comparison.TradeValue(other, stat);
             if (values[j] == 0 && stat.TradeId.StartsWith('@')) values[j] = properties.GetValueOrDefault(stat.TradeId[1..]);
         }
@@ -226,13 +239,25 @@ public sealed class TradeClient
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
-        if ((target.PremiumBase || target.CraftBase) && target.BaseEn != baseType) return null;
+        if ((target.PremiumBase || target.CraftBase || Comparison.BaseMatters(target)) && target.BaseEn != baseType) return null;
+        int level = (int)Feed.Read(data["ilvl"]);
+        if (level > 0 && level < Comparison.LevelFloor(target)) return null;
         if (target.CraftBase && (Feed.Read(data["ilvl"]) < target.Level || (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured)) return null;
         double amount = Feed.Read(price["amount"]);
         string seller = listing["account"]?["name"]?.ToString() ?? "";
         string currency = price["currency"]?.ToString() ?? "";
         if (amount <= 0 || string.IsNullOrWhiteSpace(seller) || currency.Length == 0 || price["type"]?.ToString() is not ("~b/o" or "~price")) return null;
         if (!DateTimeOffset.TryParse(listing["indexed"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var stamp)) return null;
-        return new(seller, amount, currency, stamp, baseType, Rolls(data, stats, target.CraftBase));
+        var rolls = Rolls(data, stats, target, out var advantage);
+        if (Comparison.Variant(target))
+        {
+            if (!stats.Any(s => Comparison.PerSocket(s.Key))) return null;
+            for (int j = 0; j < stats.Length; j++)
+            {
+                if (Comparison.PerSocket(stats[j].Key) && rolls[j] <= 0) return null;
+                if (stats[j].TradeId == "@rune_sockets" && rolls[j] < stats[j].Roll) return null;
+            }
+        }
+        return new(seller, amount, currency, stamp, baseType, rolls) { Level = level, Advantage = advantage };
     }
 }

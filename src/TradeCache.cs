@@ -28,6 +28,10 @@ public sealed class TradeCache(string file)
             it.Corrupt,
             it.Fractured,
             it.Special,
+            comparison = 2,
+            skill = it.Granted?.TradeId,
+            skillLevel = it.Granted?.Roll,
+            explicitMods = it.Explicit.OrderBy(x => x.Key),
             damage = it.Damage.OrderBy(x => x.Key),
             mods = it.Values.OrderBy(x => x.Key),
             unknown = it.Unknown,
@@ -68,7 +72,7 @@ public sealed class TradeCache(string file)
                 return new Quote
                 {
                     Name = it.Name,
-                    Base = it.Base,
+                    Base = Comparison.Caption(it),
                     Source = "Кэш Trade",
                     Value = e.Value,
                     Prices = e.Prices,

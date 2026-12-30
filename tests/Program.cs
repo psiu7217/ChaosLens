@@ -36,13 +36,15 @@ if (args.Length == 2 && args[0] == "--runes")
     }
     return;
 }
-if (args.Length == 2 && args[0] == "--trade")
+if (args.Length == 2 && args[0] is "--trade" or "--trade-strict")
 {
     var it = Item.Parse(File.ReadAllText(args[1]));
     var stats = Comparison.Select(it, true);
-    var body = Comparison.Query(it, stats, live: true)!;
+    bool strict = args[0] == "--trade-strict";
+    var body = Comparison.Query(it, stats, strict: strict, live: true)!;
     Console.WriteLine(body.ToJsonString());
-    var (page, offers) = await new TradeClient().Lookup(it, stats, body, CancellationToken.None);
+    var (page, offers) = await new TradeClient().Lookup(it, strict ? [] : stats, body, CancellationToken.None);
+    Console.WriteLine("https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(Common.League) + "/" + page.Id);
     Console.WriteLine($"Results {page.Total}   fetched {offers.Count}");
     foreach (var o in offers) Console.WriteLine($"{o.Base}   {o.Amount} {o.Currency}   {o.Indexed:dd.MM HH:mm}   {string.Join(" / ", o.Rolls)}");
     return;
@@ -215,4 +217,5 @@ Test(Sim(dense with { Neighbours = Enumerable.Repeat(63d, 10).ToArray(), ChaosIn
 await TradeChecks.Run(ru, weapon, rates, Test);
 await ExchangeChecks.Run(ru, rates, Test);
 await OverlayChecks.Run(Test);
+await ModifierChecks.Run(rates, Test);
 Console.WriteLine(checks + " checks OK.");

@@ -7,7 +7,8 @@ public static class LiveMarket
     {
         var stats = Comparison.Select(target, live: true);
         if (target.Kind == "rare" && stats.Length < 2) throw new TradeUnavailable("Мало фильтров для Trade");
-        var query = Comparison.Query(target, stats, live: true) ?? throw new TradeUnavailable("Нет точного типа на Trade");
+        var query = Comparison.Query(target, stats, live: true) ?? throw new TradeUnavailable(
+            Comparison.Variant(target) ? "Не распознан вариант предмета" : "Нет точного типа на Trade");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(7));
         var ratesTask = fixedRates == null ? Feeds.Get("Currency") : Task.FromResult<Feed?>(fixedRates);
@@ -23,11 +24,11 @@ public static class LiveMarket
         {
             q.Relaxed = true;
             q.Quick = q.QuickEx = null;
-            q.Notice = "Мало точных лотов · расширенный поиск";
+            q.Notice = "Мало точных лотов · расширенный поиск" + (q.Value == null ? " · без оценки" : "");
             if (q.Reason == "") q.Reason = "Сравнение с менее строгими фильтрами. Проверь цену вручную.";
         }
         q.Trade = link;
-        if (target.Kind == "rare")
+        if (target.Kind == "rare" || Comparison.Variant(target))
             q.Strict = Comparison.Link(Comparison.Query(target, stats, strict: true, live: true)!);
         return q;
     }
@@ -72,7 +73,30 @@ public static class LiveMarket
             .Select(l => new Offer(l, l.Amount * Rate(l.Currency))).ToArray();
         var rows = priced.Where(p => p.Price > 0 && double.IsFinite(p.Price))
             .OrderBy(o => o.Price).DistinctBy(o => o.Row.Seller, StringComparer.OrdinalIgnoreCase).Take(10).ToArray();
-        if (it.CraftBase && rows.Length is 1 or 2)
+        // A utility suffix can break a tie, but must never outrank a whole tier
+        // of spell levels. Keep upgraded examples separate from the price sample.
+        int Matches(Offer offer) => stats.Where((s, j) => s.Secondary && j < offer.Row.Rolls.Length &&
+            offer.Row.Rolls[j] >= s.Roll * .75).Count();
+        bool secondary = stats.Any(s => s.Secondary);
+        var upgrades = rows.Where(o => o.Row.Advantage != "").OrderByDescending(Matches).ToArray();
+        rows = rows.Where(o => o.Row.Advantage == "").ToArray();
+        if (secondary && rows.Length >= 3)
+        {
+            int floor = rows.Select(Matches).OrderDescending().ElementAt(2);
+            if (floor > 0) rows = rows.Where(o => Matches(o) >= floor).ToArray();
+        }
+        string Line(Offer o)
+        {
+            var rolls = string.Join(" / ", o.Row.Rolls.Select(v => v > 0 ? Num(v) : "–"));
+            string level = o.Row.Level > 0 ? $" · ур. {o.Row.Level}" : "";
+            return Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) + " · " + Age(o.Row.Indexed, now) +
+                level + " · " + (rolls.Length > 0 ? rolls : o.Row.Base);
+        }
+        string Upgrade(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) + " · " + o.Row.Advantage +
+            (o.Row.Level > 0 ? $" · ур. {o.Row.Level}" : "");
+        var references = upgrades.Take(1).Concat(upgrades.OrderBy(o => o.Price)).Distinct().Take(3).Select(Upgrade).ToArray();
+        if (rows.Length < 3 && (rows.Length + upgrades.Length) > 0 &&
+            (it.CraftBase || it.Kind == "unique" || Comparison.BaseMatters(it)))
         {
             string OfferText(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) +
                 (o.Row.Currency == "chaos" ? "" : "   ≈   " + Price(o.Price)) + "   ·   " + Age(o.Row.Indexed, now);
@@ -80,12 +104,16 @@ public static class LiveMarket
             {
                 Live = true,
                 Name = it.Name,
-                Base = Crafting.BaseLine(it),
+                Base = Comparison.Caption(it),
                 Keys = stats,
                 Source = "TRADE  ·  " + now.ToLocalTime().ToString("HH:mm:ss"),
-                Notice = rows.Length == 1 ? "Только один продавец" : "Только два продавца",
+                Notice = rows.Length == 0 ? "Нет близких аналогов" : rows.Length == 1 ? "Один близкий лот · без оценки" : "Два близких лота · без оценки",
                 Details = string.Join("\n", rows.Select(OfferText)),
-                Reason = "Слишком мало аналогов для оценки. Указаны цены объявлений. Проверь свойства и уровень вручную.",
+                Extra = references.Length == 0 ? "" : "С дополнительными свойствами · вне оценки\n" + string.Join("\n", references),
+                Examples = rows.Concat(upgrades).Take(6).Select(o => Line(o) + (o.Row.Advantage == "" ? "" : " · " + o.Row.Advantage)).ToArray(),
+                Reason = rows.Length > 0 && upgrades.Any(o => o.Price < rows[0].Price)
+                    ? "Есть лоты с дополнительными бонусами дешевле. Близких аналогов мало, цена ненадёжна."
+                    : "Слишком мало близких аналогов. Цены объявлений не подтверждают стоимость твоей вещи.",
                 Foot = "Trade 2  ·  цены выкупа"
             };
         }
@@ -123,15 +151,14 @@ public static class LiveMarket
         bool extra = it.V("extra_sockets") > 0;
         bool expensive = div > 0 ? value >= div * .75 : value >= 10;
         bool spread = high / low > 1.8 || mid > low * 1.6 || At(.35) > At(.1) * 1.95;
-        var details = rows.Take(5).Select(o =>
-        {
-            var rollText = string.Join(" / ", o.Row.Rolls.Select(v => v > 0 ? Num(v) : "–"));
-            var unit = DisplayUnit(o.Row.Currency);
-            return Num(o.Row.Amount) + " " + unit + "   ·   " + Age(o.Row.Indexed, now) + "   ·   " + (rollText.Length > 0 ? rollText : o.Row.Base);
-        }).ToArray();
+        var details = rows.Take(5).Select(Line).ToList();
+        if (references.Length > 0) details.AddRange(["Вне расчёта · дополнительные свойства", .. references]);
         string reason =
             it.CraftBase ? Crafting.Caution(it) :
+            Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
+            secondary && rows.Count(o => Matches(o) > 0) < 3 ? "Мало совпадений по дополнительным свойствам. Проверь ближайшие лоты." :
+            upgrades.Length > 0 ? "Предметы с дополнительными бонусами к урону или уровням вынесены отдельно в «Лоты»." :
             it.Corrupt || it.Fractured || it.Special ? "Есть особые свойства. Сверь базу, раскол и осквернение." :
             it.PremiumBase || extra || it.Category == "Jewel" ? "Проверь ценность базы, гнёзд и сочетания свойств." :
             it.Unknown.Count > 0 ? "Свойство вне оценки · " + (it.Unknown[0].Length > 48 ? it.Unknown[0][..47] + "…" : it.Unknown[0]) :
@@ -147,13 +174,13 @@ public static class LiveMarket
         var check = new Quote
         {
             Name = it.Name,
-            Base = it.CraftBase ? Crafting.BaseLine(it) : it.Base,
+            Base = Comparison.Caption(it),
             Source = "TRADE  ·  " + now.ToLocalTime().ToString("HH:mm:ss"),
             Live = true,
             Keys = stats,
             Value = value,
             Prices = prices,
-            Examples = details,
+            Examples = details.ToArray(),
             Reason = reason,
             Equivalent = div > 0 && value >= div * .75 ? Num(value / div) + " div" : ex > 0 ? Num(value / ex) + " ex" : "",
             Details = $"Продавцов в расчёте  {rows.Length}    ·    найдено {total:N0}",
