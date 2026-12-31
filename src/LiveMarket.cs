@@ -43,6 +43,7 @@ public static partial class LiveMarket
             if (q.Value == null) q.Notice += " · без оценки";
             if (q.Reason == "") q.Reason = "Сравнение с менее строгими фильтрами. Проверь цену вручную.";
         }
+        q.Problem = page.Problem;
         q.Trade = link;
         if (Comparison.Variant(target) && page.Broadened == null && q.Value == null)
         {

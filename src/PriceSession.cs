@@ -40,7 +40,8 @@ internal sealed class PriceSession(Func<long>? clock = null)
         return Begin(card.SessionKey, async token =>
         {
             var result = await lookup(item, token);
-            return result.Live || result.HasSearchEvidence ? result : card.RefreshFailed(result.Notice);
+            return result.Live || result.HasSearchEvidence || card.Value == null && !card.HasListings
+                ? result : card.RefreshFailed(result.Notice, result.Problem);
         }, bypassRecent: true);
     }
 
@@ -54,7 +55,11 @@ internal sealed class PriceSession(Func<long>? clock = null)
             long tick = now();
             foreach (var old in recent.Where(p => tick - p.Value.Checked >= LifetimeMs).Select(p => p.Key).ToArray())
                 recent.Remove(old);
-            if (!bypassRecent && recent.TryGetValue(key, out var saved)) return Task.FromResult(saved.Card.AsRecent());
+            // A short cooldown can end before the minute cache expires. The
+            // next explicit F3 must then work just like the retry button.
+            if (!bypassRecent && recent.TryGetValue(key, out var saved) &&
+                (saved.Card.Problem?.RetryAt is not { } end || end > DateTimeOffset.UtcNow))
+                return Task.FromResult(saved.Card.AsRecent());
         }
         activeKey = key;
         active = new CancellationTokenSource();
@@ -68,6 +73,10 @@ internal sealed class PriceSession(Func<long>? clock = null)
             var quote = await Task.Run(() => lookup(source.Token), source.Token);
             source.Token.ThrowIfCancellationRequested();
             quote.SessionKey = key;
+            // A failed manual refresh keeps the original price and its TTL.
+            // Reopening that card must not lose the active countdown.
+            if (key != null && quote.Reused && quote.Problem != null && recent.TryGetValue(key, out var original))
+                recent[key] = (original.Checked, quote);
             // A completed search with too few listings is still useful. A timeout,
             // site refusal or a local rate limit should not delay a later retry.
             if (key != null && !quote.Reused && (quote.Live || quote.HasSearchEvidence))

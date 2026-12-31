@@ -211,8 +211,58 @@ internal static class OverlayChecks
                 card.RefreshPrice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (refreshes != 1 || card.RefreshPrice.IsEnabled || checks != 1 || installs != 1)
                     throw new Exception("price refresh is single-click and separate from software updates");
-                card.Paint(cached.RefreshFailed("Пауза Trade · 10 с"));
-                if (!card.RefreshPrice.IsEnabled || !card.Notice.Text.Contains("10 с")) throw new Exception("failure permits retry");
+                var now = DateTimeOffset.UtcNow;
+                var problem = new TradeProblem(TradeProblem.Limit, now.AddSeconds(478));
+                var failed = cached.RefreshFailed(problem.Title, problem);
+                card.Paint(failed);
+                card.UpdateTradeTimer(now);
+                Save("cached-pause");
+                if (card.RefreshPrice.IsEnabled || card.CacheRow.Visibility != Visibility.Collapsed ||
+                    card.WaitTime.Text != "07:58" || card.Notice.Visibility != Visibility.Collapsed)
+                    throw new Exception("cached pause shows one countdown without early refresh");
+                var dagger = new Quote
+                {
+                    Name = "Заточенный кинжал подготовки", Base = "Заточенный кинжал  ·  Ур. предмета 82",
+                    Keys = [new(Comparison.Attack, "Скорость атаки %", 10, 70, "") { Tier = 7 }],
+                    Slots = "Свободно  ·  префиксы 1  ·  суффиксы 0", Problem = problem,
+                    RefreshItem = new Item(), Trade = "example", Foot = "Trade 2  ·  цена не получена"
+                };
+                card.OnRefreshPrice = q => { if (q != dagger) throw new Exception("wrong retry item"); refreshes++; };
+                card.Paint(dagger);
+                card.UpdateTradeTimer(now);
+                Save("trade-pause");
+                card.RetryTrade.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (card.WaitTime.Text != "07:58" || card.RetryTrade.IsEnabled || refreshes != 1)
+                    throw new Exception("deadline blocks manual retry");
+                card.UpdateTradeTimer(now.AddSeconds(1));
+                if (card.WaitTime.Text != "07:57") throw new Exception("live second");
+                card.UpdateTradeTimer(now.AddSeconds(477.9));
+                if (card.WaitTime.Text != "00:01" || card.RetryTrade.IsEnabled) throw new Exception("last partial second");
+                if (!card.UpdateTradeTimer(now.AddSeconds(478)) || !card.RetryTrade.IsEnabled || refreshes != 1 ||
+                    card.WaitBox.Visibility != Visibility.Collapsed || !card.TradeHint.Text.Contains("F3"))
+                    throw new Exception("retry on expiry without an automatic request");
+                Save("trade-ready");
+                card.RetryTrade.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                card.UpdateTradeTimer(now.AddSeconds(479));
+                card.RetryTrade.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (refreshes != 2) throw new Exception("single click after expiry");
+                dagger.Problem = new(TradeProblem.Unavailable, now.AddSeconds(4000));
+                card.Paint(dagger, "F5");
+                card.UpdateTradeTimer(now);
+                if (card.WaitTime.Text != "01:06:40") throw new Exception("hours included on long waits");
+                card.UpdateTradeTimer(now.AddSeconds(4000));
+                if (!card.TradeHint.Text.Contains("F5")) throw new Exception("rebound retry key");
+                dagger.Problem = new(TradeProblem.Timeout);
+                card.Paint(dagger);
+                Save("trade-timeout");
+                if (card.WaitBox.Visibility != Visibility.Collapsed || !card.RetryTrade.IsEnabled ||
+                    card.TradeError.Text != TradeProblem.Timeout) throw new Exception("timeout without deadline");
+                card.Paint(dagger, offline: true);
+                if (card.RetryTrade.IsEnabled) throw new Exception("no offline retries");
+                card.Paint(failed);
+                card.Paint(sample);
+                if (card.UpdateTradeTimer(now.AddSeconds(500)) || card.TradeAlert.Visibility != Visibility.Collapsed)
+                    throw new Exception("stale timer cannot affect another card");
                 sample.Keys = [new("a", "Мана", 141, 0, ""), new("b", "Разложение %", 32, 0, ""),
                     new("c", "Доп. огонь %", 23, 0, ""), new("d", "Интеллект", 27, 0, "") { Secondary = true },
                     new("e", "Мана за убийство", 43, 0, "") { Secondary = true }];

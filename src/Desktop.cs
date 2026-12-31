@@ -220,6 +220,8 @@ internal sealed partial class Desktop : IDisposable
         if (updateStatusUntil != 0 && now >= updateStatusUntil) UpdateBanner();
         if (card.IsVisible)
         {
+            if (card.UpdateTradeTimer(DateTimeOffset.UtcNow))
+                deadline = Math.Max(deadline, now + 8000);
             if (card.IsMouseOver || card.Dragging || manualCheck) deadline = Math.Max(deadline, now + 8000);
             if (!card.Dragging && (now > deadline && !card.Pinned || gameCard && !game)) { card.Hide(); Cancel(); }
         }
@@ -338,7 +340,7 @@ internal sealed partial class Desktop : IDisposable
             result = await prices.Refresh(cached, (item, token) => Valuation.Check(item, cancel: token, cache: cache));
         }
         catch (OperationCanceledException) when (mine != request) { return; }
-        catch (Exception) { result = cached.RefreshFailed("Trade недоступен"); }
+        catch (Exception) { result = cached.RefreshFailed(TradeProblem.Unavailable, new(TradeProblem.Unavailable)); }
         if (mine != request || !card.IsVisible || options.Offline) return;
         last = result;
         State(result.Reused ? "trade-cache" : result.Live ? "trade" : "snapshot");

@@ -141,6 +141,7 @@ public static class Runeshapes
         }
         cancel.ThrowIfCancellationRequested();
         string issue = "";
+        TradeProblem? problem = null;
         if (choices.Any(c => c.Skill != ""))
         {
             void Update(string status)
@@ -150,10 +151,12 @@ public static class Runeshapes
                 partial.Reason = status;
                 progress.Report(partial);
             }
-            issue = await RuneGems.Default.Fill(rows, book, offline, Update, cancel, () => Feeds.Get("Currency"));
+            (issue, problem) = await RuneGems.Default.Fill(rows, book, offline, Update, cancel, () => Feeds.Get("Currency"));
         }
         cancel.ThrowIfCancellationRequested();
         var result = Summary(rows, book, offline, cached);
+        result.Problem = problem;
+        if (problem != null) result.Reason = $"Оценено {rows.Count(r => r.Total > 0 && !r.Choice.Uncertain)} из {rows.Length}. Часть цен камней недоступна.";
         if (issue != "") result.Reason = $"Оценено {rows.Count(r => r.Total > 0 && !r.Choice.Uncertain)} из {rows.Length}. " + issue;
         return result;
     }

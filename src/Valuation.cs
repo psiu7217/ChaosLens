@@ -33,6 +33,7 @@ public static class Valuation
         bool gear = i.CanSearchTrade;
         string fallback = "";
         TradeUnavailable? missing = null;
+        TradeProblem? problem = null;
         if (gear && !offline)
         {
             try
@@ -44,9 +45,9 @@ public static class Valuation
                 return price;
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
-            catch (TradeUnavailable e) { fallback = e.Message; missing = e; }
-            catch (OperationCanceledException) { fallback = "Истекло время ожидания Trade"; }
-            catch (System.Net.Http.HttpRequestException) { fallback = "Trade недоступен"; }
+            catch (TradeUnavailable e) { fallback = e.Message; missing = e; problem = e.Problem; }
+            catch (OperationCanceledException) { problem = new(TradeProblem.Timeout); }
+            catch (System.Net.Http.HttpRequestException) { problem = new(TradeProblem.Connection); }
             catch (Exception e) when (e is JsonException or InvalidOperationException or InvalidDataException or FormatException or IOException)
             { fallback = "Ошибка данных Trade"; }
         }
@@ -56,8 +57,15 @@ public static class Valuation
         if (gear) q.RefreshItem = i;
         if (offline || gear)
         {
-            q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + fallback;
-            if (gear && saved == null && !i.CraftBase && !i.IsWaystone && !Comparison.NeedsExactCache(i))
+            q.Problem = problem;
+            q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + (problem?.Title ?? fallback);
+            if (problem != null && q.Value == null)
+            {
+                q.Reason = "";
+                q.Source = "";
+                q.Foot = "Trade 2  ·  цена не получена";
+            }
+            else if (gear && saved == null && !i.CraftBase && !i.IsWaystone && !Comparison.NeedsExactCache(i))
                 q.Source = i.Kind == "rare" ? "Снимок StashSage" : q.Value != null ? "Кэш poe.ninja" : "";
             if (gear && !offline)
             {

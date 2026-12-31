@@ -12,9 +12,9 @@ public partial class Card : Window
     internal Action<Quote>? OnRefreshPrice;
     void RequestPrice(object sender, RoutedEventArgs e)
     {
-        if (!RefreshPrice.IsEnabled || !current.CanRefresh || OnRefreshPrice == null) return;
-        RefreshPrice.IsEnabled = false;
-        RefreshPrice.Content = "Обновляю…";
+        if (sender is not Button { IsEnabled: true } button || !current.CanRefresh || OnRefreshPrice == null) return;
+        button.IsEnabled = false;
+        button.Content = "Обновляю…";
         OnRefreshPrice(current);
     }
     internal Action? OnResize;
@@ -39,21 +39,23 @@ public partial class Card : Window
         TitleText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         if (TitleText.DesiredSize.Width > Width - 48)
             TitleText.FontSize = Math.Max(18, Math.Floor(21 * (Width - 48) / TitleText.DesiredSize.Width));
-        Visible(CacheRow, q.CanRefresh);
+        bool showCache = q.CanRefresh && q.Problem == null;
+        Visible(CacheRow, showCache);
         CacheText.Text = q.Source != "" ? q.Source : "Кэш поиска Trade";
         RefreshPrice.Content = "Обновить цену";
-        RefreshPrice.IsEnabled = q.CanRefresh && !offline;
+        RefreshPrice.IsEnabled = showCache && !offline;
         RefreshPrice.ToolTip = offline ? "Для обновления выключи офлайн-режим в трее." :
             "Заново запросить лоты Trade 2 для этого предмета. Буфер обмена не используется.";
-        Set(BaseText, q.CanRefresh ? q.Base : string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
-        if (!q.CanRefresh && q.Live && q.Base.Length > 0 && q.Source.Length > 0)
+        Set(BaseText, showCache ? q.Base : string.Join("    ·    ", new[] { q.Base, q.Source }.Where(s => s != "")));
+        if (!showCache && q.Live && q.Base.Length > 0 && q.Source.Length > 0)
         {
             BaseText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             if (BaseText.DesiredSize.Width > Width - 48) BaseText.Text = q.Base + "\n" + q.Source;
         }
         BaseText.Foreground = Ink(q.Reused ? "#EBC482" : q.Live || q.Hourly && q.Notice == "" ? "#91D8B5" : "#CCB89A");
         BaseText.ToolTip = q.Reused ? "Повторная оценка из памяти. Через минуту после проверки F3 снова запросит Trade." : null;
-        Set(Notice, q.Notice);
+        Set(Notice, q.Problem == null ? q.Notice : "");
+        ShowTradeAlert(key, offline);
         Visible(Rewards, q.Rewards.Length > 0);
         if (!continuing) BodyScroll.ScrollToTop();
         Visible(PageBar, false);

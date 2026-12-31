@@ -276,6 +276,7 @@ internal static class TradeChecks
             var down = new Fake((_, _) => throw new HttpRequestException());
             var backup = await Valuation.Check(ru, client: new(down), fixedRates: rates, cache: cache);
             test(backup.Notice.StartsWith("РЕЗЕРВ") && !backup.Live && backup.Quick == null && backup.Value == 2.67 && down.Count == 1, "network fallback");
+            test(backup.Problem is { Title: TradeProblem.Connection, RetryAt: null }, "connection failure has no invented retry deadline");
             var newer = await Valuation.Check(ru, client: new(fake), fixedRates: rates, cache: cache);
             test(newer.Live && fake.Count == 4, "disk fallback alone never suppresses a live request");
 
@@ -333,9 +334,15 @@ internal static class TradeChecks
             var failure = await manual.Refresh(reused, Limited);
             var retry = await manual.Refresh(failure, Limited);
             test(retry.CanRefresh && retry.Value == 4 && retry.Source == reused.Source && retry.Quick == null &&
-                retry.Notice.Contains("Пауза Trade") && denied.Count == 1, "manual refresh obeys server cooldown and preserves old card");
+                retry.Problem?.RetryAt == now.AddSeconds(46) && denied.Count == 1, "manual refresh obeys server cooldown and preserves old card");
+            var reopened = await manual.Start(boots, _ => throw new Exception("extra lookup during pause"));
+            test(reopened.Problem == failure.Problem && reopened.Value == 4, "failed refresh keeps timer on reopened price");
             tick += 5_000;
             test(!(await manual.Start(boots, _ => Task.FromResult(reloaded))).Reused, "failed refresh never extends TTL");
+            var elapsed = new TradeProblem(TradeProblem.Limit, DateTimeOffset.UtcNow.AddSeconds(-1));
+            await manual.Refresh(reused, (_, _) => Task.FromResult(new Quote { Problem = elapsed }));
+            var resumed = await manual.Start(boots, _ => Task.FromResult(reloaded));
+            test(!resumed.Reused && resumed.Problem == null, "F3 retries after a short cooldown inside the minute cache");
             using var pendingRefresh = new SemaphoreSlim(0);
             var stillLoading = manual.Refresh(reused, async (item, token) => { await pendingRefresh.WaitAsync(token); return reloaded; });
             test(stillLoading == manual.Refresh(reused, Update) && stillLoading == manual.Start(boots, _ => throw new Exception()),
@@ -384,9 +391,29 @@ internal static class TradeChecks
         for (int i = 0; i < 2; i++)
         {
             var q = await Valuation.Check(ru, client: client, fixedRates: rates);
-            test(!q.Live && q.Notice.Contains("Пауза Trade") && q.Source.Contains("StashSage") && q.Quick == null, "snapshot fallback");
+            test(!q.Live && q.Problem is { Title: TradeProblem.Limit } && q.Problem.SecondsLeft(now) == 46 &&
+                q.Source.Contains("StashSage") && q.Quick == null, "snapshot fallback with actual retry time");
         }
         test(block.Count == 1, "no retry on 429");
+        var noResponse = new Fake((_, _) => throw new TaskCanceledException());
+        var timeout = await Valuation.Check(ru, client: new(noResponse), fixedRates: rates);
+        test(timeout.Problem is { Title: TradeProblem.Timeout, RetryAt: null } && timeout.CanRefresh,
+            "timeout allows manual retry without claiming a server delay");
+        var server = new Fake((_, _) => new(HttpStatusCode.ServiceUnavailable)
+            { Headers = { RetryAfter = new(TimeSpan.FromSeconds(477)) } });
+        var time = now;
+        var unavailable = new TradeClient(server, () => time);
+        var failed = await Valuation.Check(ru, client: unavailable, fixedRates: rates);
+        time = now.AddSeconds(60);
+        var subsequent = await Valuation.Check(ru, client: unavailable, fixedRates: rates);
+        test(failed.Problem?.Title == TradeProblem.Unavailable && failed.Problem.SecondsLeft(now) == 478 &&
+            subsequent.Problem == failed.Problem && subsequent.Problem.SecondsLeft(time) == 418 && server.Count == 1,
+            "503 Retry-After countdown uses one deadline for all checks");
+        var timeoutWithDelay = new Fake((_, _) => new(HttpStatusCode.GatewayTimeout)
+            { Headers = { RetryAfter = new(now.AddSeconds(12)) } });
+        var gateway = await Valuation.Check(ru, client: new(timeoutWithDelay, () => now), fixedRates: rates);
+        test(gateway.Problem?.Title == TradeProblem.Timeout && gateway.Problem.SecondsLeft(now) == 13,
+            "gateway timeout with HTTP date gives a live deadline");
         var limits = Directory.CreateTempSubdirectory("ChaosLens-throttle-");
         try
         {
@@ -396,7 +423,7 @@ internal static class TradeChecks
             new TradeClient(other, () => t, limits.FullName).Observe("search", busy);
             var restarted = new TradeClient(other, () => t, limits.FullName);
             var stopped = await Valuation.Check(ru, client: restarted, fixedRates: rates);
-            test(other.Count == 0 && stopped.Notice.Contains("Пауза Trade"), "server limit survives app restart");
+            test(other.Count == 0 && stopped.Problem?.RetryAt == now.AddSeconds(46), "server limit survives app restart");
             t = now.AddSeconds(47);
             var afterPause = await Valuation.Check(ru, client: restarted, fixedRates: rates);
             test(afterPause.Live && other.Count == 2, "server limit expires without manual reset");
@@ -421,7 +448,7 @@ internal static class TradeChecks
         limit.Headers.Add("X-Rate-Limit-Ip-State", "4:10:0,6:60:0");
         capped.Observe("search", limit);
         var paused = await Valuation.Check(ru, client: capped, fixedRates: rates);
-        test(paused.Notice.Contains("11 с") && throttle.Count == 0, "respect active policy");
+        test(paused.Problem?.SecondsLeft(now) == 11 && throttle.Count == 0, "respect active policy");
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
         try { await Valuation.Check(ru, cancel: cancel.Token, client: capped, fixedRates: rates); test(false, "cancel"); }

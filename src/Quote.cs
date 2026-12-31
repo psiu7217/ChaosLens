@@ -1,5 +1,17 @@
 namespace ChaosLens;
 
+// Keep a deadline, not the remaining time measured when the lookup failed.
+internal sealed record TradeProblem(string Title, DateTimeOffset? RetryAt = null)
+{
+    internal const string Limit = "Сервер Trade ограничил запросы",
+        Unavailable = "Сервер Trade временно недоступен",
+        Timeout = "Сервер Trade не отвечает",
+        Connection = "Нет связи с сервером Trade";
+
+    internal int SecondsLeft(DateTimeOffset now) => RetryAt is { } end && end > now
+        ? (int)Math.Ceiling((end - now).TotalSeconds) : 0;
+}
+
 // Keep columns separate until they are drawn. Never put seller identifiers in the card.
 public sealed record ComparableLot(string Price, double?[] Rolls, string? Age = null, int Level = 0,
     string Base = "", string Advantage = "", double? Chaos = null, double? SnapshotEx = null, double? Fit = null);
@@ -33,13 +45,15 @@ public class Quote
     public int DetailCount => Lots.Length + Daily.Length + Hours.Length;
     public bool HasListings => Lots.FirstOrDefault()?.Age != null;
     internal bool HasSearchEvidence;
+    internal TradeProblem? Problem;
     internal Item? RefreshItem;
     internal string? SessionKey;
-    internal bool CanRefresh => RefreshItem != null && (Reused ||
+    internal bool CanRefresh => RefreshItem != null && (Reused || Problem != null ||
         Estimate?.Source is PriceSource.SavedTrade or PriceSource.NameOnly or PriceSource.Model);
-    internal Quote RefreshFailed(string message)
+    internal Quote RefreshFailed(string message, TradeProblem? problem = null)
     {
         var copy = (Quote)MemberwiseClone();
+        copy.Problem = problem;
         copy.Reused = true;
         copy.Notice = "Цена не обновлена  ·  " + message.Replace("РЕЗЕРВ  ·  ", "");
         if (Estimate != null) copy.Estimate = Estimate with { Confidence = null, Faster = null };

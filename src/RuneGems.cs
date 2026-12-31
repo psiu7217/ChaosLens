@@ -59,7 +59,7 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
         return found || gem.Category == "Support Skill Gem" && gem.Level == 0;
     }
 
-    internal async Task<string> Fill(RewardRow[] rows, ExchangeBook? book, bool offline,
+    internal async Task<(string Message, TradeProblem? Problem)> Fill(RewardRow[] rows, ExchangeBook? book, bool offline,
         Action<string> progress, CancellationToken cancel, Func<Task<Feed?>> rates)
     {
         var pending = new List<RuneChoice>();
@@ -88,8 +88,8 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
             else lock (misses)
                 if (misses.GetValueOrDefault(c.Tag) <= now) pending.Add(c);
         }
-        if (pending.Count == 0) return "";
-        if (offline) return "Для свежих цен камней нужен Trade 2.";
+        if (pending.Count == 0) return ("", null);
+        if (offline) return ("Для свежих цен камней нужен Trade 2.", null);
         int limit = Math.Min(Batch, pending.Count);
         Feed? feed = null;
         for (int i = 0; i < limit; i++)
@@ -117,11 +117,15 @@ internal sealed class RuneGems(TradeClient client, TradeCache cache)
                 }
                 else lock (misses) misses[pending[i].Tag] = now.AddMinutes(1);
             }
-            catch (TradeUnavailable e) { return e.Message; }
+            catch (TradeUnavailable e) { return e.Problem == null ? (e.Message, null) : ("", e.Problem); }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            { return ("", new(TradeProblem.Timeout)); }
+            catch (HttpRequestException) when (!cancel.IsCancellationRequested)
+            { return ("", new(TradeProblem.Connection)); }
             catch (Exception e) when (!cancel.IsCancellationRequested &&
-                e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
-            { return "Trade 2 временно недоступен."; }
+                e is JsonException or InvalidOperationException)
+            { return ("Ошибка данных Trade 2.", null); }
         }
-        return pending.Count > limit ? "Повтори сканирование для остальных камней." : "";
+        return (pending.Count > limit ? "Повтори сканирование для остальных камней." : "", null);
     }
 }

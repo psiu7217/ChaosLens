@@ -142,7 +142,7 @@ internal static class BuildChecks
                 new HttpResponseMessage(HttpStatusCode.TooManyRequests);
         });
         var blocked = await Valuation.Check(target, client: new(denied, () => now), fixedRates: rates);
-        test(denied.Count == 2 && blocked.Notice.Contains("Пауза") && blocked.Value == null,
+        test(denied.Count == 2 && blocked.Problem?.Title == TradeProblem.Limit && blocked.Value == null,
             "refusal on the first wider step stops immediately");
     }
 }

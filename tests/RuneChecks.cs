@@ -226,6 +226,11 @@ internal static class RuneChecks
             await market.Fill(unavailable, null, true, _ => throw new Exception(), default, () => throw new Exception());
             test(unavailable[0].Unit == 0 && !Runeshapes.Summary(unavailable, null, true, true).Rewards.Any(r => r.Marked),
                 "offline cache miss cannot pick a false winner");
+            var limited = new TradeChecks.Fake((_, _) => new(System.Net.HttpStatusCode.TooManyRequests));
+            var blocked = new RuneGems(new TradeClient(limited), cache);
+            var issue = await blocked.Fill(unavailable, null, false, _ => { }, default, () => Task.FromResult<Feed?>(null));
+            test(issue.Problem?.RetryAt != null && unavailable[1].Unit == 3 && limited.Count == 1,
+                "Shift+F3 retains cached gem prices and surfaces the shared Trade timer");
         }
         finally { System.IO.File.Delete(path); }
     }

@@ -12,11 +12,15 @@ public sealed record Listing(string Seller, double Amount, string Currency, Date
     internal double? Fit { get; init; }
     internal bool Direct { get; init; }
 }
-public sealed record SearchPage(string Id, int Total, string[] Ids, KeyStat[]? Broadened = null);
+public sealed record SearchPage(string Id, int Total, string[] Ids, KeyStat[]? Broadened = null)
+{
+    internal TradeProblem? Problem { get; init; }
+}
 public sealed class TradeUnavailable(string reason) : Exception(reason)
 {
     public string SearchUrl { get; set; } = "";
     public string Evidence { get; init; } = "";
+    internal TradeProblem? Problem { get; init; }
 }
 
 public sealed class TradeClient
@@ -24,7 +28,7 @@ public sealed class TradeClient
     const string Root = "https://www.pathofexile.com/api/trade2/";
     readonly HttpClient http;
     readonly SemaphoreSlim gate = new(1, 1);
-    readonly Dictionary<string, DateTimeOffset> resume = new();
+    readonly Dictionary<string, (DateTimeOffset Until, string Title)> resume = new();
     readonly Dictionary<string, string> policy = new();
     readonly Dictionary<string, Queue<DateTimeOffset>> history = new();
     bool reserveSearch;
@@ -56,19 +60,19 @@ public sealed class TradeClient
             string path = Path.Combine(pauseFolder, $"trade-pause-{bucket}.txt");
             if (File.Exists(path) && new FileInfo(path).Length < 64 &&
                 DateTimeOffset.TryParseExact(File.ReadAllText(path), "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) &&
-                end > resume.GetValueOrDefault(bucket) && end <= clock().AddDays(1))
-                resume[bucket] = end;
+                end > resume.GetValueOrDefault(bucket).Until && end <= clock().AddDays(1))
+                resume[bucket] = (end, TradeProblem.Unavailable);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
-    void WaitUntil(string bucket, double seconds, bool serverLimit = false)
+    void WaitUntil(string bucket, double seconds, bool serverLimit = false, string title = TradeProblem.Limit)
     {
         var time = clock().AddSeconds(Math.Clamp(seconds, 0, 86400));
-        if (time <= resume.GetValueOrDefault(bucket)) return;
-        resume[bucket] = time;
+        if (time <= resume.GetValueOrDefault(bucket).Until) return;
+        resume[bucket] = (time, title);
         if (pauseFolder == null || !serverLimit) return;
         RestorePause(bucket);
-        if (time != resume[bucket]) return;
+        if (time != resume[bucket].Until) return;
         try { Save(Path.Combine(pauseFolder, $"trade-pause-{bucket}.txt"), time.ToString("O", CultureInfo.InvariantCulture)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
@@ -81,9 +85,14 @@ public sealed class TradeClient
         var retry = headers.RetryAfter;
         double pause = retry?.Delta?.TotalSeconds ?? (retry?.Date - clock())?.TotalSeconds ?? 0;
         if (pause > 0 || response.StatusCode == HttpStatusCode.TooManyRequests)
-            WaitUntil("all", pause > 0 ? pause + 1 : 60, serverLimit: true);
+            WaitUntil("all", pause > 0 ? pause + 1 : 60, serverLimit: true, title: response.StatusCode switch
+            {
+                HttpStatusCode.TooManyRequests => TradeProblem.Limit,
+                HttpStatusCode.GatewayTimeout or HttpStatusCode.RequestTimeout => TradeProblem.Timeout,
+                _ => TradeProblem.Unavailable
+            });
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
-            WaitUntil("all", 300, serverLimit: true);
+            WaitUntil("all", 300, serverLimit: true, title: "Trade ограничил доступ");
         if (bucket == "search") reserveSearch = false;
         foreach (var rule in Read("X-Rate-Limit-Rules").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -115,16 +124,21 @@ public sealed class TradeClient
             }
         }
     }
-    void CheckLimit(string bucket)
+    void CheckLimit(string bucket, bool both = false)
     {
         RestorePause("all");
-        RestorePause(bucket);
-        var until = resume.GetValueOrDefault(bucket) > resume.GetValueOrDefault("all") ? resume[bucket] : resume.GetValueOrDefault("all");
-        if (policy.TryGetValue(bucket, out var group) && resume.GetValueOrDefault(group) > until) until = resume[group];
-        var now = clock();
-        if (until <= now) return;
-        int seconds = (int)Math.Ceiling((until - now).TotalSeconds);
-        if (seconds > 0) throw new TradeUnavailable($"Пауза Trade · {seconds} с");
+        var wait = resume.GetValueOrDefault("all");
+        void Include(string key)
+        {
+            RestorePause(key);
+            if (resume.TryGetValue(key, out var entry) && entry.Until > wait.Until) wait = entry;
+            if (policy.TryGetValue(key, out var group) && resume.TryGetValue(group, out entry) &&
+                entry.Until > wait.Until) wait = entry;
+        }
+        Include(bucket);
+        if (both) Include(bucket == "search" ? "fetch" : "search");
+        if (wait.Until > clock())
+            throw new TradeUnavailable(wait.Title) { Problem = new(wait.Title, wait.Until) };
     }
     async Task<JsonObject> Send(string bucket, HttpRequestMessage request, CancellationToken cancel)
     {
@@ -135,26 +149,36 @@ public sealed class TradeClient
             if (!history.TryGetValue(bucket, out var h)) history[bucket] = h = new();
             while (h.Count > 0 && clock() - h.Peek() > TimeSpan.FromHours(6)) h.Dequeue();
             h.Enqueue(clock());
-            WaitUntil(bucket, bucket == "search" ? 2 : .5);
+            WaitUntil(bucket, bucket == "search" ? 2 : .5, title: "Пауза между запросами");
             using var response = await http.SendAsync(request, cancel);
             Observe(bucket, response);
             int code = (int)response.StatusCode;
-            if (code == 429) CheckLimit(bucket);
+            if (code is 429 or 401 or 403 || !response.IsSuccessStatusCode && response.Headers.RetryAfter != null)
+                CheckLimit(bucket, both: true);
             if (!response.IsSuccessStatusCode)
             {
-                if (code is >= 400 and < 500) WaitUntil(bucket, 30);
-                if (code is 400 or 422 && (await response.Content.ReadAsStringAsync(cancel)).Contains("Query is too complex", StringComparison.OrdinalIgnoreCase))
-                    throw new TradeUnavailable("Trade отклонил слишком сложный поиск");
-                throw new TradeUnavailable(code switch
+                if (code is 408 or 504)
+                    throw new TradeUnavailable(TradeProblem.Timeout) { Problem = new(TradeProblem.Timeout) };
+                if (code >= 500)
+                    throw new TradeUnavailable(TradeProblem.Unavailable) { Problem = new(TradeProblem.Unavailable) };
+                string message = code switch
                 {
-                    401 or 403 => "Trade ограничил доступ",
+                    400 or 422 when (await response.Content.ReadAsStringAsync(cancel)).Contains("Query is too complex", StringComparison.OrdinalIgnoreCase)
+                        => "Trade отклонил слишком сложный поиск",
                     400 or 422 => "Trade отклонил фильтр",
                     _ => "Trade · HTTP " + code
-                });
+                };
+                if (code is >= 400 and < 500)
+                {
+                    WaitUntil(bucket, 30, title: message);
+                    CheckLimit(bucket, both: true);
+                }
+                throw new TradeUnavailable(message);
             }
             if (response.Content.Headers.ContentType?.MediaType != "application/json")
             {
-                WaitUntil("all", 120);
+                WaitUntil("all", 120, title: "Trade запросил проверку");
+                CheckLimit(bucket, both: true);
                 throw new TradeUnavailable("Trade запросил проверку");
             }
             var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel)) as JsonObject;
@@ -181,7 +205,7 @@ public sealed class TradeClient
         if (!await gate.WaitAsync(0, cancel)) throw new TradeUnavailable("Идёт другой поиск");
         try
         {
-            CheckLimit("fetch");
+            CheckLimit("fetch", both: true);
             var page = await Search(query, cancel);
             var originalIds = page.Ids;
             if (page.Ids.Length >= 3 || Comparison.Variant(item) && page.Ids.Length > 0)
@@ -203,8 +227,10 @@ public sealed class TradeClient
                         }
                     }
                 }
-                catch (Exception e) when (full.Count > 0 && e is TradeUnavailable or HttpRequestException)
-                { /* The original offers are still valid. Observe already recorded any server pause. */ }
+                // Keep the original offers if a wider lookup fails, but
+                // surface a server pause even when we have partial results.
+                catch (TradeUnavailable e) when (full.Count > 0) { page = page with { Problem = e.Problem }; }
+                catch (HttpRequestException) when (full.Count > 0) { page = page with { Problem = new(TradeProblem.Connection) }; }
                 return (page, full);
             }
             // Pick the most specific viable search before fetching any rows.
@@ -229,8 +255,8 @@ public sealed class TradeClient
     async Task<bool> ReadyForWider(CancellationToken cancel)
     {
         if (reserveSearch) return false;
-        var next = resume.GetValueOrDefault("search") - clock();
-        if (next.TotalSeconds > 2.1 || resume.GetValueOrDefault("all") > clock()) return false;
+        var next = resume.GetValueOrDefault("search").Until - clock();
+        if (next.TotalSeconds > 2.1 || resume.GetValueOrDefault("all").Until > clock()) return false;
         if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
         return true;
     }
