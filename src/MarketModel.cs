@@ -102,7 +102,7 @@ public sealed class MarketModel
         var neighbours = new List<(double Distance, int Row)>();
         double Value(int row, string f) => f == "ele" ? At(row, "#% to fire resistance") + At(row, "#% to cold resistance")
             + At(row, "#% to lightning resistance") + 3 * At(row, "#% to all elemental resistances") : At(row, f);
-        double Target(KeyStat s) => s.Key == "ele" ? it.Ele : it.V(s.Key);
+        double Target(KeyStat s) => s.Key == "ele" ? it.PermanentEle : it.V(s.Key);
         double[] maxima = new double[chosen.Length];
         // Require the two strongest rolls, allow some give on the remaining ones.
         // Penalise extra affixes instead of insisting that every line must match.

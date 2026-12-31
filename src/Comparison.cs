@@ -3,6 +3,7 @@ namespace ChaosLens;
 public record KeyStat(string Key, string Label, double Roll, double Rank, string TradeId, bool Exact = false)
 {
     public bool Secondary { get; init; }
+    internal bool Fractured => TradeId.StartsWith("fractured.");
     internal int Tier { get; init; }
     public bool PresenceOnly { get; init; }
     public string? Hint { get; init; }
@@ -21,6 +22,7 @@ public static partial class Comparison
     public static KeyStat[] ForTrade(Item item)
     {
         var stats = Select(item, live: true);
+        if (item.Kind == "rare" && item.Fractured && !item.IsWaystone) stats = WithFractures(item, stats);
         if (BuildValue.Equipment(item) && stats.Length <= 1 && item.Level > 0 && Lexicon.Item(item.BaseEn)[1] == item.Category)
             stats = [..stats, new("ilvl", "Ур. предмета", item.Level, 100, "@ilvl", true)];
         return BuildValue.Describe(item, stats);
@@ -70,10 +72,13 @@ public static partial class Comparison
         Add(Speed, "Скорость %", it.Category == "Boots" ? 150 : 80, null, true);
         Add(Spirit, "Дух", 90 + it.V(Spirit) * .5, it.Category == "Sceptre" ? "@spirit" : null);
         Add(Life, "Здоровье", 32 + Math.Min(67, it.V(Life) * .45), "pseudo.pseudo_total_life");
-        Add("ele", "Стихии ∑ %", 32 + Math.Min(70, it.Ele * .76), "pseudo.pseudo_total_elemental_resistance", false, it.Ele);
+        Add("ele", "Стихии ∑ %", 32 + Math.Min(70, it.PermanentEle * .76), "pseudo.pseudo_total_elemental_resistance", false, it.PermanentEle);
         Add(Chaos, "Хаос %", 38 + it.V(Chaos) * 1.7, "pseudo.pseudo_total_chaos_resistance");
         Add(Rarity, "Редкость %", 46 + it.V(Rarity) * 1.7);
-        Add("#% of armour also applies to elemental damage", "Броня к стихиям %", 76);
+        Add(ElementalArmour, "Броня к стихиям %", 76);
+        if (it.Kind == "rare" && it.ArmourPiece && it.Explicit.TryGetValue(LifeRegen, out double regen) &&
+            (regen >= 25 || it.Layout.Tier(LifeRegen) is 1 or 2))
+            Add(LifeRegen, "Реген. жизни/с", 48 + Math.Min(18, regen * .4), raw: regen);
         Add(CastSpeed, "Скорость чар %", 70);
         Add("#% more spell damage", "Больше урона чар %", 80);
         Add(Decay, "Разложение %", 71 + it.V(Decay) * .3);
@@ -173,6 +178,7 @@ public static partial class Comparison
     // The trade site's pseudo filters include attribute bonuses.
     public static double TradeValue(Item it, KeyStat stat)
     {
+        if (stat.Fractured) return it.Fractures.GetValueOrDefault(stat.Key);
         if (stat.TradeId.StartsWith("implicit.")) return it.Implicit.GetValueOrDefault(stat.Key);
         if (RareAmulet(it) && stat.TradeId.StartsWith("explicit.") && !stat.Combined)
             return it.Explicit.GetValueOrDefault(stat.Key);
@@ -183,7 +189,7 @@ public static partial class Comparison
             Life => it.V(Life) + 2 * (it.V("# to strength") + all),
             "# to maximum mana" => it.V("# to maximum mana") + 2 * (it.V("# to intelligence") + all),
             "# to strength" or "# to dexterity" or "# to intelligence" => it.V(stat.Key) + all,
-            "ele" => it.Ele,
+            "ele" => it.PermanentEle,
             _ => stat.TradeId.StartsWith('@') ? stat.Roll : it.V(stat.Key)
         };
     }
@@ -281,7 +287,8 @@ public static partial class Comparison
                 if (roll > 0) equipment.TryAdd(id, new { min = Math.Ceiling(roll * (relaxed ? .65 : .8)) });
         }
         var misc = new Dictionary<string, object> { { "corrupted", new { option = it.Corrupt ? "true" : "false" } }, { "identified", new { option = "true" } } };
-        if (it.CraftBase) misc["fractured_item"] = new { option = it.Fractured ? "true" : "false" };
+        if (it.CraftBase || it.Kind == "rare" && it.Fractured && !required.Any(k => k.Fractured))
+            misc["fractured_item"] = new { option = it.Fractured ? "true" : "false" };
         if (!unique && cat != "" && !q.ContainsKey("type")) types["category"] = new { option = cat };
         q["stats"] = JsonSerializer.SerializeToNode(new[] { new { type = "and", filters = stats } });
         q["filters"] = JsonSerializer.SerializeToNode(new

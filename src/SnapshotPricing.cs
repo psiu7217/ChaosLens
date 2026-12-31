@@ -4,6 +4,7 @@ namespace ChaosLens;
 // reference price, never a confidence percentage or a suggested discount.
 internal static class SnapshotPricing
 {
+    internal const string FractureWarning = "Снимок не различает расколотые и обычные свойства. Нужны лоты с тем же расколом.";
     // A broad distribution can still have a clear group near the estimate.
     // Require corroboration by the median and reject a second strong, pricier band.
     static double? Cluster(double[] sorted, double model)
@@ -20,6 +21,7 @@ internal static class SnapshotPricing
     }
     internal static void Rare(Item i, Quote q, Evidence e, Feed? rates)
     {
+        if (i.Fractured) { q.Reason = FractureWarning; return; }
         bool recent = rates != null && rates.Age.TotalMinutes is >= -5 and <= 240 && rates.Ex > 0 && rates.Chaos > 0;
         double ex = recent ? rates!.Ex / rates.Chaos : e.ChaosInEx;
         double drift = Math.Abs(ex / e.ChaosInEx - 1);
@@ -52,23 +54,27 @@ internal static class SnapshotPricing
         double anchor = cluster ?? (a.Length >= 8 ? sample.Low : med);
         double ratio = Math.Max(model / anchor, anchor / model);
         double value = a.Length < 4 ? model : Math.Exp(.45 * Math.Log(model) + .55 * Math.Log(anchor));
-        if (ratio > 1.8 && a.Length >= 4) value = Math.Max(model, anchor);
         var age = DateTimeOffset.UtcNow - e.Stamp;
         if (age.TotalDays > 10 || age.TotalMinutes < -30)
         {
             q.Reason = "Нужна свежая база. Обнови через меню в трее.";
             q.Details = q.Extra = ""; q.Lots = []; return;
         }
+        if (a.Length >= 4 && ratio > 1.8)
+        {
+            q.Reason = "Прогноз и цены похожих лотов сильно расходятся. Сверь цену на Trade.";
+            q.Extra = sample.Describe();
+            return;
+        }
         q.Estimate = new(PriceSource.Model, value, sample,
             recent && value >= rates!.Chaos ? Num(value / rates.Chaos) + " div" : Num(value * ex) + " ex");
         q.Reason =
-            i.Corrupt || i.Fractured || i.Special ? "Особые свойства, раскол или осквернение. Сравни отдельно." :
+            i.Corrupt || i.Special ? "Особые свойства или осквернение. Сравни отдельно." :
             i.PremiumBase || i.V("extra_sockets") > 0 ? "Сама база или лишнее гнездо могут стоить дороже." :
             i.Unknown.Count > 0 ? "Не учтено: " + Short(i.Unknown[0]) :
             e.Covered < q.Keys.Length ? "Модель не учитывает часть ключевых свойств." :
             age.TotalDays > 3 ? "Снимок старше трёх дней. Обнови базу в трее." :
             a.Length < 8 ? "Мало близких аналогов. Не снижай цену без проверки." :
-            ratio > 1.8 ? "Модель и похожие лоты расходятся. Сначала проверь Trade." :
             cluster == null && (sample.High / sample.Low > 3 || sample.At(.4) / sample.At(.12) > 1.85) ? "Большой разброс. Проверь лоты перед продажей." :
             i.Top.Count >= 3 || i.Category == "Jewel" || i.Level >= 82 && i.Labels.Count < 4 ? "Проверь высокие тиры и потенциал крафта." :
             !recent || drift > .3 ? "Курс устарел или сильно изменился. Проверь перед продажей." :

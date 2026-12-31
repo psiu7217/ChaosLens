@@ -61,7 +61,7 @@ public partial class Card : Window
         Visible(PageBar, false);
         Rewards.Children.Clear();
         if (q.Rewards.Length > 0) ShowRewards(q.Rewards);
-        PriceLabel.Text = q.Relaxed ? "ОРИЕНТИР" : "ОЦЕНКА";
+        PriceLabel.Text = q.Relaxed || q.Estimate?.Source == PriceSource.Model ? "ОРИЕНТИР" : "ОЦЕНКА";
         Set(Amount, q.Headline);
         Set(SideLabel, q.Quick != null ? "БЫСТРЕЕ" : q.Equivalent != "" ? "ЭКВИВАЛЕНТ" : "");
         Set(Side, q.Quick != null ? q.Offer : q.Equivalent);

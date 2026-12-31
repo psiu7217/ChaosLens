@@ -77,7 +77,9 @@ public static partial class LiveMarket
                 ItemLevel = it.Level,
                 Slots = it.Layout.Summary,
                 Lots = rows.Concat(upgrades).Take(6).Select(Lot).ToArray(),
-                Reason = rows.Length > 0 && upgrades.Any(o => o.Price < rows[0].Price)
+                Reason = it.Fractured && rows.Length is 1 or 2
+                    ? "Мало лотов с близкими свойствами и тем же расколом. Для оценки нужны хотя бы три продавца."
+                    : rows.Length > 0 && upgrades.Any(o => o.Price < rows[0].Price)
                     ? "Есть лоты с дополнительными бонусами дешевле. Близких аналогов мало, цена ненадёжна."
                     : "Слишком мало близких аналогов. Цены объявлений не подтверждают стоимость твоей вещи.",
                 Foot = "Trade 2  ·  цены выкупа"
@@ -116,9 +118,10 @@ public static partial class LiveMarket
             it.CraftBase ? Crafting.Caution(it, stats, rows) :
             Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
+            it.Fractured && rows.Length < 5 ? "Мало продавцов с тем же расколом. Сверь цены в «Лотах» перед продажей." :
             weaker > 0 ? $"Исключено менее похожих лотов — {weaker}. Сверь оставшиеся предложения." :
             secondary && rows.Count(o => Matches(o) > 0) < 3 ? "Мало совпадений по дополнительным свойствам. Проверь ближайшие лоты." :
-            upgrades.Length > 0 ? "Предметы с дополнительными бонусами к урону или уровням вынесены отдельно в «Лоты»." :
+            upgrades.Length > 0 ? "Более сильные предметы показаны отдельно в «Лотах»." :
             it.Corrupt || it.Fractured || it.Special ? "Есть особые свойства. Сверь базу, раскол и осквернение." :
             it.PremiumBase || extra || it.Category == "Jewel" ? "Проверь ценность базы, гнёзд и сочетания свойств." :
             it.Unknown.Count > 0 ? "Свойство вне оценки · " + (it.Unknown[0].Length > 48 ? it.Unknown[0][..47] + "…" : it.Unknown[0]) :

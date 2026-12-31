@@ -31,14 +31,17 @@ public sealed class TradeCache(string file)
             comparison = BuildValue.Equipment(it) || it.CraftBase
                 ? (object)new
                 {
-                    schema = Comparison.RareAmulet(it) ? 9 : Comparison.CasterAccessory(it) ? 8 : 7,
+                    schema = it.Fractured || it.ArmourPiece || it.Runes.Count > 0 ? 10 :
+                        Comparison.RareAmulet(it) ? 9 : Comparison.CasterAccessory(it) ? 8 : 7,
                     it.Layout.Prefixes, it.Layout.Suffixes,
                     modTiers = it.ModLines.OrderBy(m => m.Key).Select(m => it.Layout.Tier(m.Key))
                 }
                 : 2,
             skill = it.Granted?.TradeId,
             skillLevel = it.Granted?.Roll,
-            explicitMods = it.Explicit.OrderBy(x => x.Key),
+            explicitMods = it.Fractures.Count > 0
+                ? (object)new { rolls = it.Explicit.OrderBy(x => x.Key), fractures = it.Fractures.OrderBy(x => x.Key) }
+                : it.Explicit.OrderBy(x => x.Key),
             damage = it.Damage.OrderBy(x => x.Key),
             mods = it.Values.OrderBy(x => x.Key),
             unknown = it.Unknown,

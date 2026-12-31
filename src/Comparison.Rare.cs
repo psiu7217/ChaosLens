@@ -4,6 +4,27 @@ public static partial class Comparison
 {
     internal const string EmptyMods = "pseudo.pseudo_number_of_empty_affix_mods";
     const string Strength = "# to strength", Intellect = "# to intelligence";
+    internal const string LifeRegen = "# life regeneration per second",
+        ElementalArmour = "#% of armour also applies to elemental damage";
+
+    // A fractured stat is a crafting constraint in its own right. Never
+    // substitute total life (including strength and hybrid rolls) for it.
+    static KeyStat[] WithFractures(Item item, KeyStat[] stats)
+    {
+        var locks = new List<KeyStat>();
+        foreach (var (key, roll) in item.Fractures)
+        {
+            if (roll <= 0 || !item.Ids.TryGetValue(key, out string? id) || !id.StartsWith("explicit.")) continue;
+            var known = stats.FirstOrDefault(k => k.Key == key);
+            string label = key == Life ? "Жизнь" : known?.Label.Replace(" ∑", "") ?? ShortLabel(item.Labels[key]);
+            bool exact = BuildValue.Anchor(key) || key == Speed;
+            locks.Add(new(key, "Раскол · " + label, roll, 180, id.Replace("explicit.", "fractured."), exact)
+            {
+                Hint = $"Расколотое свойство · {item.Labels[key]}. Учитывается отдельно от других бонусов."
+            });
+        }
+        return locks.Concat(stats.Where(k => !locks.Any(f => f.Key == k.Key))).Take(5).ToArray();
+    }
 
     internal static bool ManaRing(Item it) => it.Kind == "rare" && it.Category == "Ring" &&
         it.Explicit.GetValueOrDefault(Mana) >= 60 && it.V(Intellect) >= 20;
@@ -30,6 +51,7 @@ public static partial class Comparison
 
     static KeyStat LiveStat(Item it, KeyStat stat)
     {
+        if (stat.Key == LifeRegen && it.ArmourPiece) return stat with { SearchFloor = Math.Ceiling(stat.Roll * .85) };
         if (RareAmulet(it)) return AmuletStat(it, stat);
         if (it.Weapon && stat.TradeId is "@dps" or "@pdps")
         {
@@ -38,7 +60,7 @@ public static partial class Comparison
                 Label = (stat.TradeId == "@pdps" ? "Физ./с" : "Урон/с") + (it.Quality < 20 ? " (20%)" : ""),
                 Hint = $"Сейчас {Num(stat.Roll)} урона/с. Trade учитывает качество до 20% для физического урона." };
         }
-        if (it.Kind == "rare" && it.Category == "Shield" && stat.TradeId == "@ar")
+        if (it.Kind == "rare" && it.Category is "Shield" or "Body Armour" && stat.TradeId == "@ar")
             return stat with
             {
                 Roll = Math.Round(AtQuality(it.Armour, it.Quality)), Label = it.Quality > 20 ? "Броня" : "Броня (20%)",

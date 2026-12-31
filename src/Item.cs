@@ -50,6 +50,11 @@ public class Item
     public readonly Dictionary<string, double> Values = new();
     public readonly Dictionary<string, string> Ids = new(), Labels = new();
     public readonly Dictionary<string, double> Explicit = new();
+    // Keep source-specific values even when several lines share a stat ID.
+    // A fractured roll also contributes to the item's total, a rune does not
+    // contribute to the permanent stats of rare equipment.
+    internal readonly Dictionary<string, double> Fractures = new();
+    internal readonly Dictionary<string, double> Runes = new();
     internal readonly Dictionary<string, double> Implicit = new();
     internal int ExplicitLines;
     internal readonly List<ModLine> ModLines = new();
@@ -64,7 +69,11 @@ public class Item
     public readonly HashSet<string> Top = new();
     public readonly Dictionary<string, double> Damage = new();
     public double V(string key) => Values.GetValueOrDefault(key);
-    public double Ele => V("#% to cold resistance") + V("#% to fire resistance") + V("#% to lightning resistance") + 3 * V("#% to all elemental resistances");
+    static double Elements(Dictionary<string, double> mods) => mods.GetValueOrDefault("#% to cold resistance") +
+        mods.GetValueOrDefault("#% to fire resistance") + mods.GetValueOrDefault("#% to lightning resistance") +
+        3 * mods.GetValueOrDefault("#% to all elemental resistances");
+    internal double PermanentEle => Elements(Values);
+    public double Ele => PermanentEle + Elements(Runes);
     public string Defences => string.Join("_", new[] { Armour > 0 ? "ar" : "", Evasion > 0 ? "ev" : "", Shield > 0 ? "es" : "" }.Where(x => x != ""));
     public string Segment
     {
@@ -88,7 +97,7 @@ public class Item
     public bool Weapon => Category is "Bow" or "Crossbow" or "Warstaff" or "Dagger" or "Talisman" or "Spear" or "TrapTool" or "Flail" || Category.Contains("Hand ");
     static readonly Regex Numbers = new(@"\d+(?:[.,]\d+)?");
     static readonly Regex Ranges = new(@"\(\s*[+-]?\d+(?:[.,]\d+)?\s*[-–]\s*[+-]?\d+(?:[.,]\d+)?\s*\)");
-    static readonly Regex Tags = new(@"\s*\((?:augmented|implicit|собственное|enchant|rune|руна|fractured|crafted|desecrated|mutated|scourge|corrupted|unveiled|suffix|prefix)\)", RegexOptions.IgnoreCase);
+    static readonly Regex Tags = new(@"\s*\((?:augmented|implicit|собственное|enchant|rune|руна|fractured|раскол[а-я]*|crafted|desecrated|mutated|scourge|corrupted|unveiled|suffix|prefix)\)", RegexOptions.IgnoreCase);
     static string CategoryFallback(string c) => Clean(c) switch
     {
         "кольца" or "rings" => "Ring",
@@ -149,7 +158,7 @@ public class Item
         if (it.Category == "") it.Category = CategoryFallback(it.Class);
         if (it.Kind == "unique" && name[3] != "" && it.Category == "") it.Category = Lexicon.Item(name[3])[1];
         it.PremiumBase = Regex.IsMatch(it.BaseEn, @"^(Breach|Prismatic|Runeforged|Runemastered|Unset|Stellar|Kalandra|Golden|Solar|Lunar|Amethyst|Gold (Ring|Amulet)|Cultist)\b", RegexOptions.IgnoreCase);
-        bool inMods = false, top = false, implicitMod = false, fracturedMod = false, socketMod = false;
+        bool inMods = false, top = false, implicitMod = false, fracturedMod = false, socketMod = false, runeMod = false;
         int block = 0, group = 0, tier = 0;
         bool prefix = false;
         // A charm's built-in effect can be numeric (e.g. a resistance). In a
@@ -159,7 +168,7 @@ public class Item
         foreach (var line in lines.Skip(r + header.Length + 1))
         {
             var l = Clean(line);
-            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; socketMod = false; group = tier = 0; continue; }
+            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; socketMod = runeMod = false; group = tier = 0; continue; }
             if (l.StartsWith('{'))
             {
                 inMods = true;
@@ -169,7 +178,8 @@ public class Item
                 prefix = l.Contains("префикс") || l.Contains("prefix");
                 group = prefix || l.Contains("суффикс") || l.Contains("suffix") ? ++block : 0;
                 implicitMod = l.Contains("implicit") || l.Contains("собственное");
-                socketMod = l.Contains("rune") || l.Contains("руна") || l.Contains("enchant") || l.Contains("зачарован");
+                runeMod = group == 0 && (l.Contains("rune") || l.Contains("рун"));
+                socketMod = runeMod || l.Contains("enchant") || l.Contains("зачарован");
                 fracturedMod = l.Contains("расколот") || l.Contains("fractured");
                 if (fracturedMod) it.Fractured = true;
                 continue;
@@ -250,18 +260,26 @@ public class Item
                     l.StartsWith("travel to") || l.StartsWith("waystones can") || l.StartsWith("путевые камни одноразовые")) continue;
             }
             else if (it.Kind is not ("rare" or "unique")) continue;
+            bool rune = runeMod || l.Contains("(rune)") || l.Contains("(руна)");
+            bool fractured = fracturedMod || l.Contains("(fractured)") || l.Contains("(раскол");
+            if (fractured) it.Fractured = true;
             string clean = Tags.Replace(Ranges.Replace(l, ""), "").Trim();
             var numbers = Numbers.Matches(clean).Select(m => Number(m.Value)).ToArray();
             string pattern = Numbers.Replace(clean, "#").Replace("+#", "#");
             var matched = Lexicon.Match(pattern, it);
             if (matched == null)
             {
-                if (!inMods || socketMod || l.StartsWith("bonded:") || l.StartsWith("связано:")) continue;
+                if (!inMods || socketMod || rune || l.StartsWith("bonded:") || l.StartsWith("связано:")) continue;
                 if (!implicitMod && !l.Contains("(implicit)") && !l.Contains("(rune)") && it.Unknown.Count < 10) it.Unknown.Add(line);
                 continue;
             }
             string key = matched[0].Replace("+#", "#");
             double val = numbers.Length == 0 ? 1 : key.StartsWith("adds # to #") && numbers.Length >= 2 ? (numbers[0] + numbers[1]) / 2 : numbers[0];
+            if (rune && it.Kind == "rare" && !it.IsWaystone)
+            {
+                it.Add(key, val, "", false, clean, rune: true);
+                continue;
+            }
             if (matched[1].StartsWith("skill."))
             {
                 if (numbers.Length == 1 && it.Caster)
@@ -275,6 +293,7 @@ public class Item
                 (matched[1].StartsWith("explicit.") || it.Category == "Relic" && matched[1].StartsWith("sanctum.")))
             {
                 it.ExplicitLines++;
+                if (fractured) it.Fractures[key] = it.Fractures.GetValueOrDefault(key) + val;
                 it.ModLines.Add(new(key, numbers, group, prefix, tier));
                 if (numbers.Length > 0) it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;
                 else if (key.Contains("additional arrow") || key.Contains("additional projectile")) it.Explicit[key] = val;
@@ -282,7 +301,7 @@ public class Item
             if (it.CraftBase)
             {
                 if (it.BaseEn == "Greatsword" && key == "#% increased melee strike range with this weapon") continue;
-                var affix = Crafting.Affix(it, key, matched[1], val, clean, fracturedMod || l.Contains("(fractured)"));
+                var affix = Crafting.Affix(it, key, matched[1], val, clean, fractured);
                 if (affix == null) { it.Unknown.Add(line); continue; }
                 it.Affixes.Add(affix);
             }
@@ -293,14 +312,15 @@ public class Item
         return it;
     }
 
-    void Add(string key, double val, string id, bool top, string label)
+    void Add(string key, double val, string id, bool top, string label, bool rune = false)
     {
         if (key.EndsWith(" resistances") && key.Contains(" and ") && key.StartsWith("#% to "))
         {
             foreach (string k in new[] { "fire", "cold", "lightning", "chaos" })
-                if (key.Contains(k)) Add("#% to " + k + " resistance", val, "", top, label);
+                if (key.Contains(k)) Add("#% to " + k + " resistance", val, "", top, label, rune);
             return;
         }
+        if (rune) { Runes[key] = Runes.GetValueOrDefault(key) + val; return; }
         Values[key] = V(key) + val;
         if (id != "") Ids[key] = id;
         Labels[key] = label;

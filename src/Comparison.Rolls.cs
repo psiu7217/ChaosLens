@@ -7,7 +7,8 @@ public static partial class Comparison
     internal static bool PerSocket(string key) => key.EndsWith(" per socket filled");
     internal static bool Variant(Item it) => it.Kind == "unique" && (it.English == "Morior Invictus" || it.Explicit.Keys.Any(PerSocket));
     internal static bool BaseMatters(Item it) => it.Kind == "rare" && it.Caster;
-    internal static bool NeedsExactCache(Item it) => Variant(it) || BaseMatters(it) && it.V(Decay) > 0 ||
+    internal static bool NeedsExactCache(Item it) => it.Kind == "rare" && it.Fractured ||
+        Variant(it) || BaseMatters(it) && it.V(Decay) > 0 ||
         OpenShield(it) || ManaRing(it) || DamageRing(it) || CasterAccessory(it) || AmuletNeedsTrade(it) || it.Weapon && ByDamage(ForTrade(it)) ||
         BuildValue.Equipment(it) && it.Explicit.Keys.Any(BuildValue.Anchor);
     internal static bool BonusLevel(string key) => key.Contains("to level of all");
@@ -102,6 +103,9 @@ public static partial class Comparison
 
     internal static string Advantage(Item target, Item other)
     {
+        if (target.ArmourPiece && target.Fractures.TryGetValue(Life, out var locked) && locked > 0 &&
+            other.Explicit.GetValueOrDefault(Life) > target.Explicit[Life] * 1.15)
+            return "Здоровье от свойств  +" + Num(other.Explicit[Life]);
         foreach (var (key, value) in other.Explicit)
         {
             if (BuildValue.Projectile(key) && value > target.Explicit.GetValueOrDefault(key)) return "+" + Num(value) + " доп. снаряд";

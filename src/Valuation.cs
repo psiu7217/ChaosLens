@@ -61,7 +61,7 @@ public static class Valuation
             q.Notice = offline ? "ОФЛАЙН  ·  выбран в трее" : "РЕЗЕРВ  ·  " + (problem?.Title ?? fallback);
             if (problem != null && q.Value == null)
             {
-                q.Reason = "";
+                if (!i.Fractured && q.Lots.Length == 0) q.Reason = "";
                 q.Source = "";
                 q.Foot = "Trade 2  ·  цена не получена";
             }
@@ -117,7 +117,9 @@ public static class Valuation
         if (Comparison.NeedsExactCache(i))
         {
             q.Source = "";
-            q.Reason = q.Trade == "" ? "Не распознаны все бонусы за гнездо. Скопируй полное описание." :
+            q.Reason = i.Kind == "rare" && i.Fractured
+                ? (keys.Any(k => k.Fractured) ? SnapshotPricing.FractureWarning : "В описании не видно расколотого свойства. Сверь предмет на Trade.")
+                : q.Trade == "" ? "Не распознаны все бонусы за гнездо. Скопируй полное описание." :
                 "Нет сохранённой цены с таким сочетанием свойств. Сравни лоты на Trade.";
             return q;
         }

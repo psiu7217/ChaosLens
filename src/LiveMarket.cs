@@ -6,6 +6,8 @@ public static partial class LiveMarket
     public static async Task<Quote> Check(Item target, CancellationToken cancel, TradeClient? client = null, Feed? fixedRates = null)
     {
         var stats = Comparison.ForTrade(target);
+        if (target.Kind == "rare" && target.Fractured && !target.IsWaystone && !stats.Any(k => k.Fractured))
+            throw new TradeUnavailable("Не видно, какое свойство расколото");
         if (target.Kind == "rare" && !target.IsWaystone && stats.Length < 2 && !Comparison.BaseOnly(target, stats))
             throw new TradeUnavailable("Мало фильтров для Trade");
         var query = Comparison.Query(target, stats) ?? throw new TradeUnavailable(

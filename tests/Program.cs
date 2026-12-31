@@ -210,16 +210,17 @@ Quote Sim(Evidence e, Item? other = null, Feed? feed = null)
 Test(Sim(dense).Quick == null && Sim(dense).Headline == "2.67 хаоса", "snapshot reference without a live discount");
 Test(Sim(dense with { Neighbours = [.01, .01, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 53.4, 99999] }).Value > 2.65, "bait resilience");
 Test(Sim(dense with { Neighbours = [20, 40] }).Quick == null, "sparse");
-Test(Sim(dense with { Forecast = 240 }).Quick == null && Sim(dense with { Forecast = 240 }).Value >= 11.9, "disagreement");
+Test(Sim(dense with { Forecast = 240 }) is { Quick: null, Value: null } conflict &&
+    conflict.Reason.Contains("расходятся") && conflict.Extra.Length > 0, "disagreement shows observed prices rather than the larger estimate");
 Test(Sim(dense with { Outside = true }).Value == null, "out-of-distribution");
 Test(Sim(dense with { Stamp = DateTimeOffset.UtcNow.AddDays(-11) }).Value == null, "expired");
 Test(Sim(dense with { Stamp = DateTimeOffset.UtcNow.AddDays(-4) }).Quick == null, "old");
 Test(Sim(dense with { Covered = 1 }).Value == null, "insufficient stats");
-Test(Sim(dense, weapon).Quick == null, "fractured");
+Test(Sim(dense, weapon) is { Quick: null, Value: null, Lots.Length: 0 }, "fractured items require verified trade data");
 Test(Sim(dense, feed: rates with { Stamp = DateTimeOffset.UtcNow.AddHours(-6) }).Quick == null, "old rate");
 Test(Sim(dense with { Neighbours = [1, 2, 3, 4, 50, 53, 60, 90, 100, 300, 330, 450] }).Quick == null, "spread");
 Test(Sim(dense with { Forecast = 400, Neighbours = Enumerable.Repeat(400d, 10).ToArray() }).Quick == null, "expensive");
-Test(Sim(dense with { Neighbours = Enumerable.Repeat(300d, 10).ToArray(), DivineInEx = 300 }).Prices[0] == 20, "currency conversion");
+Test(Sim(dense with { Forecast = 300, Neighbours = Enumerable.Repeat(300d, 10).ToArray(), DivineInEx = 300 }).Prices[0] == 20, "currency conversion");
 Test(Sim(dense with { Neighbours = Enumerable.Repeat(63d, 10).ToArray(), ChaosInEx = 21 }).Prices[0] == 3, "chaos conversion");
 var snapshotCards = Sim(ev with { Stamp = DateTimeOffset.UtcNow });
 Test(snapshotCards.Lots.Length == 4 && snapshotCards.Lots.All(l => l.Chaos is double c && snapshotCards.Prices.Contains(c)),
@@ -235,5 +236,6 @@ await RareChecks.Run(rates, Test);
 await BuildChecks.Run(rates, Test);
 await AccessoryChecks.Run(rates, Test);
 await AmuletChecks.Run(rates, Test);
+await FractureChecks.Run(rates, Test);
 await WaystoneChecks.Run(rates, Test);
 Console.WriteLine(checks + " checks OK.");

@@ -17,7 +17,7 @@ internal static class BuildValue
     internal static bool Projectile(string key) => key is "bow attacks fire # additional arrows" or
         "attacks fire # additional projectiles" or "skills fire # additional projectiles" or "fires # additional projectiles";
     internal static bool Anchor(string key) => Comparison.BonusLevel(key) || Projectile(key);
-    internal static bool Protected(KeyStat stat) => stat.Exact || Anchor(stat.Key) || stat.TradeId is
+    internal static bool Protected(KeyStat stat) => stat.Exact || stat.Fractured || Anchor(stat.Key) || stat.TradeId is
         "@dps" or "@pdps" or "@rune_sockets" || stat.Key is Comparison.Spirit or Comparison.Speed;
     internal static bool Equipment(Item it) => it.Kind == "rare" && !it.IsWaystone &&
         (it.Weapon || it.Caster || it.ArmourPiece || it.Category is "Amulet" or "Ring" or "Belt" or "Quiver");
@@ -34,7 +34,7 @@ internal static class BuildValue
             "#% increased spell damage" or "#% increased critical hit chance for spells" or "#% increased critical spell damage bonus")) return 18;
         if (key == Comparison.Spirit && skills) return 22;
         if (item.ArmourPiece && item.V(Comparison.Life) > 0 && key is "ele" or Comparison.Chaos) return 6;
-        if (key == Comparison.Life && (item.Ele >= 30 || item.V(Comparison.Chaos) > 0)) return 10;
+        if (key == Comparison.Life && (item.PermanentEle >= 30 || item.V(Comparison.Chaos) > 0)) return 10;
         if (key == Comparison.Attack && item.Explicit.Keys.Any(k => k.EndsWith("damage to attacks"))) return 15;
         if (key == Comparison.Mana && item.V("# to intelligence") >= 20) return 6;
         return 0;

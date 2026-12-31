@@ -223,6 +223,17 @@ public sealed class TradeClient
                         if (next.Ids.Length >= 3 && !next.Ids.SequenceEqual(page.Ids))
                         {
                             var other = await Fetch(next, item, step.Keys, cancel, originalIds);
+                            // A cheaper top ten can displace a valid original listing. Keep
+                            // independent sellers from both pages only when the columns
+                            // match and every original roll still satisfies the wider query.
+                            if (item.Fractured && stats.Select(k => k.TradeId).SequenceEqual(step.Keys.Select(k => k.TradeId)))
+                            {
+                                foreach (var original in full)
+                                    if (!other.Any(o => string.Equals(o.Seller, original.Seller, StringComparison.OrdinalIgnoreCase)) &&
+                                        step.Keys.Select((k, j) => original.Rolls[j] >= Comparison.Minimum(k) &&
+                                            !(original.Rolls[j] > k.SearchCeiling)).All(x => x))
+                                        other.Add(original with { Direct = true });
+                            }
                             if (Usable(other) > Usable(full)) return (next with { Broadened = step.Keys }, other);
                         }
                     }
@@ -324,7 +335,13 @@ public sealed class TradeClient
             {
                 var text = mod is JsonObject ? mod["description"]?.ToString() : mod?.ToString();
                 if (string.IsNullOrWhiteSpace(text)) continue;
-                string tag = key switch { "runeMods" => " (rune)", "implicitMods" => " (implicit)", "enchantMods" => " (enchant)", _ => "" };
+                // Trade 2 also nests fractured stats inside explicitMods.
+                string domain = mod is JsonObject entry ? entry["domain"]?.ToString() ?? "" : "";
+                bool fracture = key == "fracturedMods" || domain == "fractured" ||
+                    mod is JsonObject info && (info["flags"] is JsonObject flags && flags["fractured"]?.GetValue<bool>() == true ||
+                        info["hash"]?.ToString().StartsWith("stat.fractured.") == true);
+                string tag = key == "runeMods" || domain == "rune" ? " (rune)" : fracture ? " (fractured)" :
+                    key == "implicitMods" ? " (implicit)" : key == "enchantMods" ? " (enchant)" : "";
                 lines.Add(Regex.Replace(text, @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1") + tag);
             }
         }
@@ -334,12 +351,15 @@ public sealed class TradeClient
         bool defence = Crafting.DefenceWithLight(target);
         bool equipment = BuildValue.Equipment(target);
         bool casterAccessory = Comparison.CasterAccessory(target);
+        if (equipment && target.Fractured && !other.Fractured) return null;
         if (equipment || defence) advantage = Comparison.Advantage(target, other);
         if (equipment && target.Explicit.Any(p => BuildValue.Anchor(p.Key) &&
             other.Explicit.GetValueOrDefault(p.Key) < p.Value)) return null;
         // A rare name changes with the client language. Match the entire set of
         // explicit rolls, base and level before excluding a possible self-listing.
-        if (Comparison.OpenShield(target) && data["baseType"]?.ToString() == target.BaseEn &&
+        if ((Comparison.OpenShield(target) || equipment && target.Fractured && target.Explicit.Count >= 4 &&
+            target.Fractures.Count > 0 && target.Fractures.All(p => other.Fractures.GetValueOrDefault(p.Key) == p.Value)) &&
+            data["baseType"]?.ToString() == target.BaseEn &&
             Feed.Read(data["ilvl"]) == target.Level && other.ExplicitLines == target.ExplicitLines &&
             target.Explicit.All(p => other.Explicit.GetValueOrDefault(p.Key) == p.Value)) return null;
         var extended = data["extended"] as JsonObject;
@@ -416,13 +436,20 @@ public sealed class TradeClient
             if (values[j] == 0 && stat.TradeId.StartsWith('@'))
             {
                 values[j] = properties.GetValueOrDefault(stat.TradeId[1..]);
-                if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
+                if (stat.TradeId == "@ar" && target.Category is "Shield" or "Body Armour" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if ((byDamage || Comparison.RareAmulet(target) && !stat.Secondary ||
+            // Pseudo filters may include removable runes on the returned
+            // item. Recheck mandatory rolls using the same basis as the target.
+            if ((byDamage || stat.Fractured || equipment && !stat.Secondary &&
+                (target.Fractured || stat.Key is "ele" or Comparison.Chaos or Comparison.LifeRegen) ||
+                Comparison.RareAmulet(target) && !stat.Secondary ||
                 casterAccessory && (Comparison.SpellRoll(stat.Key) || stat.Key == Comparison.ManaRegen) ||
                 defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
+            if (equipment && target.Fractured && advantage == "" && stat.TradeId is "@ar" or "@es" or "@ev" &&
+                values[j] > stat.Roll * 1.25)
+                advantage = stat.Label + " " + Num(values[j]);
         }
         if (equipment && !Comparison.BaseOnly(target, stats) || defence)
             fit = MarketFit.Compare(target, other, stats, values);
@@ -439,8 +466,8 @@ public sealed class TradeClient
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
         if (Comparison.RequiresBase(target, stats, relaxed) && target.BaseEn != baseType) return null;
         if (Comparison.RareAmulet(target) && Lexicon.Item(baseType)[1] != "Amulet") return null;
-        if ((Comparison.CasterAccessory(target) || Comparison.RareAmulet(target)) &&
-            (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured) return null;
+        if (!target.Fractured && (Comparison.CasterAccessory(target) || Comparison.RareAmulet(target)) &&
+            data["fractured"]?.GetValue<bool>() == true) return null;
         int level = (int)Feed.Read(data["ilvl"]);
         if (stats.Any(k => k.TradeId == "@ilvl") && level < target.Level) return null;
         if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;

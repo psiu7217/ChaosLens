@@ -61,6 +61,7 @@ internal static class SearchPlan
                 ? elements[0] : null;
             var remove = required.OrderBy(k => k.Rank).FirstOrDefault(k =>
                 k == optionalElement || !BuildValue.Protected(k) && !k.Combined && k.Tier != 1 && k.Key != Comparison.Decay &&
+                !(item.ArmourPiece && item.V(Comparison.ElementalArmour) > 0 && k.Key is "ar_norm" or Comparison.ElementalArmour) &&
                 !(Comparison.ByDamage(keys) && k.Key.StartsWith("adds # to #")) &&
                 !(Comparison.OpenShield(item) && k.Key == Comparison.Life));
             if (required.Length > 3 && remove != null) keys = keys.Where(k => k != remove).ToArray();
@@ -73,7 +74,7 @@ internal static class SearchPlan
 
     static KeyStat WiderRoll(KeyStat k, int step)
     {
-        if (k.Secondary || k.Exact || k.Combined || BuildValue.Anchor(k.Key) ||
+        if (k.Secondary || k.Exact || k.Fractured || k.Combined || BuildValue.Anchor(k.Key) ||
             k.Key is Comparison.Speed or Comparison.Spirit) return k with { SearchFloor = Comparison.Minimum(k) };
         double min = Comparison.Minimum(k);
         double factor = k.TradeId is "@dps" or "@pdps" ? .95 :
