@@ -138,6 +138,7 @@ public partial class Card
                 outside = true;
             }
             var tip = string.Join("  ·  ", new[] { lot.Base, lot.Price, lot.Chaos is double c && !lot.Price.EndsWith(" c") ? "≈ " + Price(c) : "" }.Where(x => x != ""));
+            if (lot.Fit.HasValue) tip += $"\nСходство с предметом — {Math.Round(lot.Fit.Value * 100)}%. Учитываются база, свойства и места под крафт.";
             var cells = new List<Cell> { new(lot.Price, tip) };
             if (q.HasListings) cells.AddRange([new(lot.Age ?? "—"), new(lot.Level > 0 ? lot.Level.ToString() : "—")]);
             foreach (var (key, index) in stats)
@@ -149,6 +150,7 @@ public partial class Card
             AddRow(columns, cells, RowKind.Offer, lot.Advantage);
         }
         DetailNote.Text = (stats.Length > 1 && stats.Any(s => Comparison.PerSocket(s.key.Key)) ? "¹ За заполненное гнездо.\n" : "") +
+            (q.Lots.Any(l => l.Fit.HasValue) ? "Наведи на цену, чтобы увидеть сходство.\n" : "") +
             (q.Live ? "Цены объявлений. Продажи не подтверждены." : q.HasListings ? "Наведи курсор на ячейку, чтобы увидеть подробности." : "Цены объявлений из снимка рынка в ex.");
     }
 

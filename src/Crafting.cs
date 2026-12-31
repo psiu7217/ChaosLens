@@ -125,20 +125,16 @@ public static class Crafting
         {
             // In the manual search require the whole suffix but allow a roll
             // anywhere in its tier. A perfect 60 should also find 41–59.
-            double accuracy = item.Explicit["#% increased light radius"] switch
-            {
-                15 => 41, 10 => 21, 5 => 10, _ => item.Explicit["# to accuracy rating"]
-            };
-            double? evasionTier = item.Explicit.GetValueOrDefault("# to evasion rating") is >= 177 and <= 207 ? 177 : null;
+            double accuracy = item.Layout.Floor("# to accuracy rating");
             keys = item.Affixes.Select(a => a.Key switch
             {
-                "# to accuracy rating" => a with { Label = "Меткость", Secondary = true, StrictFloor = accuracy },
+                "# to accuracy rating" => a with { Label = "Меткость", Secondary = true, StrictFloor = accuracy > 0 ? accuracy : a.Roll },
                 "#% increased light radius" => a with { Label = "Радиус обзора %", Secondary = true },
                 _ => a with
                 {
                     Label = a.Key switch { "# to evasion rating" => "К уклонению", "# to armour" => "К броне", _ => "К энергощиту" },
-                    SearchFloor = Math.Max(evasionTier ?? 0, Math.Ceiling(a.Roll * .96)),
-                    StrictFloor = evasionTier,
+                    SearchFloor = Math.Max(item.Layout.Floor(a.Key), Math.Ceiling(a.Roll * .96)),
+                    StrictFloor = item.Layout.Floor(a.Key) > 0 ? item.Layout.Floor(a.Key) : null,
                     Hint = "Сравниваем добавленную защиту на той же базе. Кнопка «Точнее» учитывает и суффикс."
                 }
             }).OrderBy(a => a.Secondary).ToList();

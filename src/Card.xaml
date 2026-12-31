@@ -234,6 +234,8 @@
               <TextBlock x:Name="Summary" FontWeight="SemiBold" Foreground="#EDE0CD" Margin="0,10,0,0" TextWrapping="Wrap"/>
               <TextBlock x:Name="Extra" FontSize="13" Foreground="#C5B59F" Margin="0,3,0,0" TextWrapping="Wrap"/>
               <UniformGrid x:Name="Chips" Columns="2" Margin="0,9,-6,0"/>
+              <TextBlock x:Name="SlotSummary" FontSize="13" Foreground="#B7D7CA" Margin="1,1,0,4"
+                         ToolTip="Свободные места для крафта по описанию предмета. Проверь с Alt перед продажей."/>
               <Border x:Name="Warning" Background="#2C1B14" BorderBrush="#B66F37" BorderThickness="2,0,0,0" Margin="0,7,0,0" Padding="10,7">
                 <TextBlock x:Name="Message" Foreground="#F6C891" TextWrapping="Wrap" LineHeight="20"/>
               </Border>

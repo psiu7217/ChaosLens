@@ -105,10 +105,12 @@ internal static class TradeChecks
         Quote Estimate(IEnumerable<Listing> asks, Feed? feed = null) => LiveMarket.Estimate(ru, keys, asks, 20, feed ?? rates, now);
         bool Reject(IEnumerable<Listing> asks, Feed? feed = null)
         {
-            try { Estimate(asks, feed); return false; } catch (TradeUnavailable) { return true; }
+            try { return Estimate(asks, feed).Value == null; } catch (TradeUnavailable) { return true; }
         }
         test(Estimate(set).Quick == 2 && Estimate(set).Live, "quick on dense live band");
         test(Estimate(set.Take(6)).Quick == null && Reject(set.Take(2)), "thin");
+        test(Estimate(set.Take(2)) is { Live: true, Value: null, Lots.Length: 2 },
+            "a thin live sample shows the two actual asks instead of falling back to an unrelated model");
         test(Reject([Ask(0), Ask(0), Ask(1)]), "duplicate sellers");
         test(Reject([Ask(0), Ask(1), Ask(2) with { Indexed = now.AddDays(-8) }]), "stale");
         test(Reject([Ask(0), Ask(1), Ask(2, 1, "unknown")]), "unknown currency");
@@ -400,13 +402,13 @@ internal static class TradeChecks
             test(afterPause.Live && other.Count == 2, "server limit expires without manual reset");
         }
         finally { foreach (var f in limits.GetFiles()) f.Delete(); limits.Delete(); }
-        var sparse = new Fake((r, n) => n == 1 ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
-        var thin = await Valuation.Check(ru, client: new(sparse), fixedRates: rates);
-        test(!thin.Live && thin.Notice.Contains("Меньше 3") && thin.Reason.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
+        var sparse = new Fake((r, n) => r.Method == HttpMethod.Post ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
+        var thin = await Valuation.Check(ru, client: new(sparse, () => now), fixedRates: rates);
+        test(thin.Live && thin.Value == null && thin.Lots.Length == 2 && thin.Details.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
         var partial = new PriceSession();
         await partial.Start("thin", _ => Task.FromResult(thin));
         var thinAgain = await partial.Start("thin", _ => throw new Exception("sparse query duplicated"));
-        test(thinAgain.Reused && !thinAgain.Live && thinAgain.Quick == null && thinAgain.Reason == thin.Reason, "sparse results keep fallback warnings");
+        test(thinAgain.Reused && thinAgain.Live && thinAgain.Value == null && thinAgain.Quick == null && thinAgain.Reason == thin.Reason, "sparse results keep market warnings");
         var limited = new Fake((_, _) => new(HttpStatusCode.Forbidden));
         var limitedClient = new TradeClient(limited);
         for (int i = 0; i < 2; i++) await Valuation.Check(ru, client: limitedClient, fixedRates: rates);

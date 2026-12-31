@@ -9,6 +9,8 @@ public sealed record Listing(string Seller, double Amount, string Currency, Date
 {
     public int Level { get; init; }
     public string Advantage { get; init; } = "";
+    internal double? Fit { get; init; }
+    internal bool Direct { get; init; }
 }
 public sealed record SearchPage(string Id, int Total, string[] Ids, KeyStat[]? Broadened = null);
 public sealed class TradeUnavailable(string reason) : Exception(reason)
@@ -175,37 +177,71 @@ public sealed class TradeClient
         {
             CheckLimit("fetch");
             var page = await Search(query, cancel);
-            // Only if there cannot be three distinct sellers. No repeat after a failed request.
-            // One or two exact variants are valuable evidence. A broad first
-            // page can hide both behind cheaper rolls of the same unique.
-            if (page.Ids.Length < 3 && stats.Length > 0 && !item.CraftBase && !item.IsWaystone &&
-                !Comparison.OpenShield(item) && !Comparison.ByDamage(stats) && !Comparison.ManaRing(item) && !Comparison.DamageRing(item) &&
-                (page.Ids.Length == 0 || !Comparison.Variant(item)))
+            var originalIds = page.Ids;
+            if (page.Ids.Length >= 3 || Comparison.Variant(item) && page.Ids.Length > 0)
             {
-                var fewer = Comparison.Relax(item, stats);
-                var wide = Comparison.Query(item, fewer, relaxed: true);
-                var next = resume.GetValueOrDefault("search") - clock();
-                if (wide != null && !JsonNode.DeepEquals(wide, query) && next.TotalSeconds <= 2.1 &&
-                   resume.GetValueOrDefault("all") <= clock())
+                var full = await Fetch(page, item, stats, cancel);
+                if (!BuildValue.Equipment(item) || Usable(full) >= 3) return (page, full);
+                // One more page at most after a fetch. Keep the original result
+                // if the fallback adds no independent, recent comparables.
+                try
                 {
-                    if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
-                    var wider = await Search(wide, cancel);
-                    if (wider.Ids.Length > page.Ids.Length)
+                    var step = SearchPlan.Wider(item, stats, query).FirstOrDefault();
+                    if (step != null && await ReadyForWider(cancel))
                     {
-                        page = wider with { Broadened = fewer };
-                        stats = fewer;
+                        var next = await Search(step.Query, cancel);
+                        if (next.Ids.Length >= 3 && !next.Ids.SequenceEqual(page.Ids))
+                        {
+                            var other = await Fetch(next, item, step.Keys, cancel, originalIds);
+                            if (Usable(other) > Usable(full)) return (next with { Broadened = step.Keys }, other);
+                        }
                     }
                 }
+                catch (Exception e) when (full.Count > 0 && e is TradeUnavailable or HttpRequestException)
+                { /* The original offers are still valid. Observe already recorded any server pause. */ }
+                return (page, full);
             }
-            var results = new List<Listing>();
-            if (page.Ids.Length == 0) return (page, results);
-            var msg = new HttpRequestMessage(HttpMethod.Get, Root + "fetch/" + string.Join(',', page.Ids) + "?query=" + Uri.EscapeDataString(page.Id) + "&realm=poe2");
-            var json = await Send("fetch", msg, cancel);
-            foreach (var row in json["result"]!.AsArray().OfType<JsonObject>())
-                if (page.Ids.Contains(row["id"]?.ToString()) && Parse(row, item, stats) is Listing listing) results.Add(listing);
-            return (page, results);
+            // Pick the most specific viable search before fetching any rows.
+            foreach (var step in SearchPlan.Wider(item, stats, query))
+            {
+                if (!await ReadyForWider(cancel)) break;
+                var next = await Search(step.Query, cancel);
+                if (next.Ids.Length <= page.Ids.Length) continue;
+                page = next with { Broadened = step.Keys };
+                if (page.Ids.Length >= 3) break;
+            }
+            return (page, await Fetch(page, item, page.Broadened ?? stats, cancel,
+                page.Broadened != null ? originalIds : null));
         }
         finally { gate.Release(); }
+    }
+
+    int Usable(IEnumerable<Listing> offers) => offers.Where(l => l.Advantage == "" &&
+        l.Indexed >= clock().AddDays(-7) && l.Indexed <= clock().AddMinutes(5))
+        .DistinctBy(l => l.Seller, StringComparer.OrdinalIgnoreCase).Count();
+
+    async Task<bool> ReadyForWider(CancellationToken cancel)
+    {
+        var next = resume.GetValueOrDefault("search") - clock();
+        if (next.TotalSeconds > 2.1 || resume.GetValueOrDefault("all") > clock()) return false;
+        if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
+        return true;
+    }
+
+    async Task<List<Listing>> Fetch(SearchPage page, Item item, KeyStat[] stats, CancellationToken cancel, string[]? original = null)
+    {
+        var results = new List<Listing>();
+        if (page.Ids.Length == 0) return results;
+        var msg = new HttpRequestMessage(HttpMethod.Get, Root + "fetch/" + string.Join(',', page.Ids) +
+            "?query=" + Uri.EscapeDataString(page.Id) + "&realm=poe2");
+        var json = await Send("fetch", msg, cancel);
+        foreach (var row in json["result"]!.AsArray().OfType<JsonObject>())
+        {
+            string id = row["id"]?.ToString() ?? "";
+            if (page.Ids.Contains(id) && Parse(row, item, stats) is Listing listing)
+                results.Add(listing with { Direct = original?.Contains(id) == true });
+        }
+        return results;
     }
 
     static int? WeaponAffixCount(JsonObject data)
@@ -230,9 +266,10 @@ public sealed class TradeClient
         return names.Count;
     }
 
-    static double[]? Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage)
+    static double[]? Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage, out double? fit)
     {
         advantage = "";
+        fit = null;
         if (stats.Length == 0 && !target.IsWaystone) return [];
         // Trade descriptions carry formatting links such as [Resistances|Cold Resistance].
         var lines = new List<string>();
@@ -252,10 +289,14 @@ public sealed class TradeClient
                 lines.Add(Regex.Replace(text, @"\[(?:[^\[\]|]*\|)?([^\[\]]+)\]", "$1") + tag);
             }
         }
-        var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] + "\n--------\nItem Level: 80\n--------\n" + string.Join('\n', lines));
+        var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] +
+            "\n--------\nItem Level: " + Feed.Read(data["ilvl"]) + "\n--------\n" + string.Join('\n', lines));
         bool byDamage = Comparison.ByDamage(stats);
         bool defence = Crafting.DefenceWithLight(target);
-        if (Comparison.BaseMatters(target) || byDamage || defence) advantage = Comparison.Advantage(target, other);
+        bool equipment = BuildValue.Equipment(target);
+        if (equipment || defence) advantage = Comparison.Advantage(target, other);
+        if (equipment && target.Explicit.Any(p => BuildValue.Anchor(p.Key) &&
+            other.Explicit.GetValueOrDefault(p.Key) < p.Value)) return null;
         // A rare name changes with the client language. Match the entire set of
         // explicit rolls, base and level before excluding a possible self-listing.
         if (Comparison.OpenShield(target) && data["baseType"]?.ToString() == target.BaseEn &&
@@ -307,7 +348,11 @@ public sealed class TradeClient
                     if (6 - mods.Count < stat.Roll) return null;
                     values[j] = 6 - mods.Count;
                 }
-                else if (Comparison.ShieldAffixes(other)) values[j] = 2;
+                else if (other.Layout.Free is int free)
+                {
+                    if (free < stat.Roll) return null;
+                    values[j] = free;
+                }
                 continue;
             }
             if (stat.TradeId == "@ilvl") { values[j] = Feed.Read(data["ilvl"]); continue; }
@@ -328,6 +373,8 @@ public sealed class TradeClient
             if ((byDamage || defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
+        if (equipment && !Comparison.BaseOnly(target, stats) || defence)
+            fit = MarketFit.Compare(target, other, stats, values);
         return values;
     }
     public static Listing? Parse(JsonObject row, Item target, KeyStat[] stats)
@@ -339,9 +386,9 @@ public sealed class TradeClient
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
-        if ((target.PremiumBase || target.CraftBase || target.IsWaystone || Comparison.BaseMatters(target) || Comparison.ByDamage(stats)) && target.BaseEn != baseType) return null;
+        if (Comparison.RequiresBase(target, stats) && target.BaseEn != baseType) return null;
         int level = (int)Feed.Read(data["ilvl"]);
-        if (Comparison.ByDamage(stats) && level < target.Level) return null;
+        if (stats.Any(k => k.TradeId == "@ilvl") && level < target.Level) return null;
         if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;
         if (target.CraftBase && (Feed.Read(data["ilvl"]) < target.Level || (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured)) return null;
         double amount = Feed.Read(price["amount"]);
@@ -349,7 +396,7 @@ public sealed class TradeClient
         string currency = price["currency"]?.ToString() ?? "";
         if (amount <= 0 || string.IsNullOrWhiteSpace(seller) || currency.Length == 0 || price["type"]?.ToString() is not ("~b/o" or "~price")) return null;
         if (!DateTimeOffset.TryParse(listing["indexed"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var stamp)) return null;
-        var rolls = Rolls(data, stats, target, out var advantage);
+        var rolls = Rolls(data, stats, target, out var advantage, out var fit);
         if (rolls == null) return null;
         if (Comparison.Variant(target))
         {
@@ -360,6 +407,6 @@ public sealed class TradeClient
                 if (stats[j].TradeId == "@rune_sockets" && rolls[j] < stats[j].Roll) return null;
             }
         }
-        return new(seller, amount, currency, stamp, baseType, rolls) { Level = level, Advantage = advantage };
+        return new(seller, amount, currency, stamp, baseType, rolls) { Level = level, Advantage = advantage, Fit = fit };
     }
 }

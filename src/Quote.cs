@@ -2,7 +2,7 @@ namespace ChaosLens;
 
 // Keep columns separate until they are drawn. Never put seller identifiers in the card.
 public sealed record ComparableLot(string Price, double?[] Rolls, string? Age = null, int Level = 0,
-    string Base = "", string Advantage = "", double? Chaos = null, double? SnapshotEx = null);
+    string Base = "", string Advantage = "", double? Chaos = null, double? SnapshotEx = null, double? Fit = null);
 
 public class Quote
 {
@@ -25,6 +25,7 @@ public class Quote
     public KeyStat[] Keys = [];
     public RateSample[] History = [];
     public int ItemLevel;
+    internal string Slots = "";
     internal int MarketTotal;
     public ComparableLot[] Lots = [];
     public (string Date, double Price)[] Daily = [];

@@ -8,7 +8,8 @@ public static partial class Comparison
     internal static bool Variant(Item it) => it.Kind == "unique" && (it.English == "Morior Invictus" || it.Explicit.Keys.Any(PerSocket));
     internal static bool BaseMatters(Item it) => it.Kind == "rare" && it.Caster;
     internal static bool NeedsExactCache(Item it) => Variant(it) || BaseMatters(it) && it.V(Decay) > 0 ||
-        OpenShield(it) || ManaRing(it) || DamageRing(it) || it.Weapon && ByDamage(ForTrade(it));
+        OpenShield(it) || ManaRing(it) || DamageRing(it) || it.Weapon && ByDamage(ForTrade(it)) ||
+        BuildValue.Equipment(it) && it.Explicit.Keys.Any(BuildValue.Anchor);
     internal static bool BonusLevel(string key) => key.Contains("to level of all");
     internal static bool ExtraElement(string key) => key.StartsWith("gain #% of damage as extra ") && key.EndsWith(" damage");
 
@@ -103,9 +104,13 @@ public static partial class Comparison
     {
         foreach (var (key, value) in other.Explicit)
         {
-            if (!BonusLevel(key) || value <= target.V(key)) continue;
+            if (BuildValue.Projectile(key) && value > target.Explicit.GetValueOrDefault(key)) return "+" + Num(value) + " доп. снаряд";
+            if (!BonusLevel(key) || value <= target.Explicit.GetValueOrDefault(key)) continue;
             string what = key switch
             {
+                "# to level of all attack skills" => "ур. атак",
+                "# to level of all melee skills" => "ур. ближнего боя",
+                "# to level of all projectile skills" => "ур. снарядов",
                 "# to level of all cold spell skills" => "чары холода",
                 "# to level of all lightning spell skills" => "чары молнии",
                 "# to level of all fire spell skills" => "чары огня",

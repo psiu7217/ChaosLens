@@ -3,6 +3,7 @@ namespace ChaosLens;
 public record KeyStat(string Key, string Label, double Roll, double Rank, string TradeId, bool Exact = false)
 {
     public bool Secondary { get; init; }
+    internal int Tier { get; init; }
     public bool PresenceOnly { get; init; }
     public string? Hint { get; init; }
     internal double? SearchFloor { get; init; }
@@ -17,7 +18,15 @@ public static partial class Comparison
 {
     public const string Life = "# to maximum life", Speed = "#% increased movement speed", Chaos = "#% to chaos resistance",
         Attack = "#% increased attack speed", Spirit = "# to spirit", Rarity = "#% increased rarity of items found";
-    public static KeyStat[] ForTrade(Item item) => Select(item, live: true);
+    public static KeyStat[] ForTrade(Item item)
+    {
+        var stats = Select(item, live: true);
+        if (BuildValue.Equipment(item) && stats.Length <= 1 && item.Level > 0 && Lexicon.Item(item.BaseEn)[1] == item.Category)
+            stats = [..stats, new("ilvl", "Ур. предмета", item.Level, 100, "@ilvl", true)];
+        return BuildValue.Describe(item, stats);
+    }
+    internal static bool BaseOnly(Item item, KeyStat[] keys) => BuildValue.Equipment(item) &&
+        keys is [{ TradeId: "@ilvl" }];
     public static KeyStat[] ForSnapshot(Item item) => Select(item, live: false);
 
     static KeyStat[] Select(Item it, bool live)
@@ -36,8 +45,15 @@ public static partial class Comparison
             if (live && it.Kind == "rare" && it.Category == "Ring" && DamageLabel(k) is { Length: > 0 } label &&
                 it.Explicit.TryGetValue(k, out double bonus) && bonus >= 25)
                 Add(k, label, 45 + bonus * .9, raw: bonus);
-            if (k.Contains("to level of all")) Add(k, SkillName(k), 160 + v, null, true);
-            if (k.Contains("additional arrow") || k.Contains("additional projectile")) Add(k, "Доп. снаряды", 160, null, true);
+            if (BuildValue.Anchor(k))
+            {
+                // The exact weapon base already includes its implicit arrow.
+                // Do not demand a second explicit arrow or a level from a rune.
+                double roll = live && BuildValue.Equipment(it) ? it.Explicit.GetValueOrDefault(k) : v;
+                Add(k, BuildValue.Projectile(k) ? "Доп. снаряды" : SkillName(k), 160 + roll, null, true, roll);
+            }
+            else if (!live && (k.Contains("additional arrow") || k.Contains("additional projectile")))
+                Add(k, "Доп. снаряды", 160, null, true);
             if (k.StartsWith("adds # to #") && k.EndsWith("to attacks"))
                 Add(k, k.Contains("physical") ? "Физ. к атакам" : k.Contains("cold") ? "Холод к атакам" : k.Contains("fire") ? "Огонь к атакам" :
                     k.Contains("chaos") ? "Хаос к атакам" : "Молния к атакам",
@@ -72,6 +88,17 @@ public static partial class Comparison
         Add("#% increased maximum life", "Здоровье %", 87);
         Add("#% increased maximum energy shield", "Энерг. щит %", 73);
         Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
+        if (live && BuildValue.Equipment(it))
+        {
+            Add("#% increased critical spell damage bonus", "Крит. урон чар %", 61);
+            Add("#% increased bonuses gained from equipped quiver", "Бонус колчана %", 78);
+            Add("#% increased effect of socketed augment items", "Эффект рун %", 81);
+            Add("minions deal #% increased damage", "Урон присп. %", 74);
+            Add("#% increased attack damage", "Урон атак %", 53);
+            Add("#% increased elemental damage", "Урон стихий %", 59);
+            Add("#% increased skill speed", "Скор. умений %", 75);
+            Add("# to maximum rage", "Ярость", 49);
+        }
         if ((it.Caster || live && ManaRing(it)) && it.Explicit.TryGetValue(Mana, out var rawMana))
             Add(Mana, "Мана", 45 + rawMana * .28, it.Ids[Mana], false, rawMana);
         else Add(Mana, "Мана", 22 + it.V(Mana) * .28, "pseudo.pseudo_total_mana");
@@ -94,7 +121,9 @@ public static partial class Comparison
                 Add(k, Regex.Replace(label, @"[+\d.,%]+", "").Trim() is { Length: > 22 } t ? t[..21] + "…" : label, 45 + Math.Min(it.V(k) * .25, 18));
         }
         if (it.Kind == "unique") return UniqueRolls(it, result);
-        var sorted = result.OrderByDescending(s => s.Rank).ToArray();
+        var sorted = result.DistinctBy(k => k.Key)
+            .Select(k => live && BuildValue.Equipment(it) ? BuildValue.Prioritise(it, k) : k)
+            .OrderByDescending(s => s.Rank).ToArray();
         if (live)
         {
             // A fifth, genuinely useful roll can identify a different market altogether.
@@ -104,8 +133,13 @@ public static partial class Comparison
                 .Select(s => LiveStat(it, s)).Where(s => s.Roll > 0).ToArray();
             if (BaseMatters(it)) return CasterRolls(usable);
             if (OpenShield(it)) return ShieldRolls(it, usable);
-            if (usable.Length == 1 && usable[0].Key.StartsWith("dps_") && CanCompareDamage(it))
-                return DamageRolls(it);
+            if (CanCompareDamage(it) && usable.Any(k => k.Key.StartsWith("dps_")))
+            {
+                var damage = DamageRolls(it);
+                if (usable.Length == 1) return damage;
+                if (damage.Count(k => k.TradeId.StartsWith("explicit.")) == 2)
+                    return MixedWeapon(usable, damage);
+            }
             var main = usable.Take(3).ToList();
             foreach (var s in usable.Skip(3))
             {
@@ -151,6 +185,10 @@ public static partial class Comparison
             "# to strength" or "# to dexterity" or "# to intelligence" => Math.Ceiling(s.Roll * .85),
             _ => Math.Ceiling(s.Roll * .92)
         });
+    internal static bool RequiresBase(Item item, KeyStat[] keys) => item.CraftBase || item.Kind == "unique" ||
+        item.IsWaystone || item.Category == "Jewel" || item.PremiumBase || BaseMatters(item) || ByDamage(keys) ||
+        keys.Any(k => k.TradeId == "@ilvl") || item.Weapon && item.Values.Keys.Any(BuildValue.Anchor);
+
     public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool relaxed = false)
     {
         if (it.IsWaystone) return Waystones.Query(it, keys);
@@ -185,7 +223,8 @@ public static partial class Comparison
         var q = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
         if (unique && !Regex.IsMatch(it.English, @"[а-яА-Я]")) q["name"] = it.English;
         if (unique && !q.ContainsKey("name")) return null;
-        if ((it.CraftBase || unique || strict || cat == "" || it.Category == "Jewel" || it.PremiumBase || BaseMatters(it) || ByDamage(keys)) && !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
+        if ((strict || cat == "" || RequiresBase(it, keys)) &&
+            !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
         if (it.CraftBase && !q.ContainsKey("type")) return null;
         if (!q.ContainsKey("type") && !q.ContainsKey("name") && (cat == "" || unique)) return null;
         var equipment = new Dictionary<string, object>();

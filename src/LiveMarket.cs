@@ -6,11 +6,12 @@ public static partial class LiveMarket
     public static async Task<Quote> Check(Item target, CancellationToken cancel, TradeClient? client = null, Feed? fixedRates = null)
     {
         var stats = Comparison.ForTrade(target);
-        if (target.Kind == "rare" && !target.IsWaystone && stats.Length < 2) throw new TradeUnavailable("Мало фильтров для Trade");
+        if (target.Kind == "rare" && !target.IsWaystone && stats.Length < 2 && !Comparison.BaseOnly(target, stats))
+            throw new TradeUnavailable("Мало фильтров для Trade");
         var query = Comparison.Query(target, stats) ?? throw new TradeUnavailable(
             Comparison.Variant(target) ? "Не распознан вариант предмета" : "Нет точного типа на Trade");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(7));
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var ratesTask = fixedRates == null ? Feeds.Get("Currency") : Task.FromResult<Feed?>(fixedRates);
         var (page, offers) = await (client ?? Default).Lookup(target, stats, query, timeout.Token);
         cancel.ThrowIfCancellationRequested();
@@ -31,7 +32,9 @@ public static partial class LiveMarket
         if (page.Broadened != null)
         {
             q.Relaxed = true;
-            q.Notice = "Мало точных лотов · расширенный поиск" + (q.Value == null ? " · без оценки" : "");
+            var dropped = stats.ExceptBy(page.Broadened.Select(k => k.Key), k => k.Key).Select(k => k.Label.TrimEnd(' ', '%')).ToArray();
+            q.Notice = "Расширенный поиск" + (dropped.Length > 0 ? " · снят фильтр «" + string.Join("», «", dropped) + "»" : " · ниже минимумы") +
+                (q.Value == null ? " · без оценки" : "");
             if (q.Reason == "") q.Reason = "Сравнение с менее строгими фильтрами. Проверь цену вручную.";
         }
         q.Trade = link;

@@ -77,10 +77,12 @@ public partial class Card : Window
         }
         Set(Summary, q.Details);
         Set(Extra, q.Extra);
+        Set(SlotSummary, q.Slots);
         Chips.Children.Clear();
         foreach (var k in q.Keys)
         {
             if (k.TradeId == "@ilvl" && Comparison.ByDamage(q.Keys)) continue;
+            if (k.TradeId == Comparison.EmptyMods && q.Slots != "") continue;
             var stat = new DockPanel();
             var number = new TextBlock
             {
@@ -89,6 +91,16 @@ public partial class Card : Window
             };
             DockPanel.SetDock(number, Dock.Right);
             stat.Children.Add(number);
+            if (k.Tier > 0)
+            {
+                var tier = new TextBlock
+                {
+                    Text = "T" + k.Tier, FontSize = 11, Margin = new(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold,
+                    Foreground = Ink(k.Tier == 1 ? "#F7CB72" : "#BDAD99")
+                };
+                stat.Children.Add(tier);
+            }
             stat.Children.Add(new TextBlock
             {
                 Text = (k.Secondary ? "◇ " : "") + k.Label.TrimEnd('%', ' '), FontSize = 13,

@@ -32,22 +32,35 @@ public static partial class LiveMarket
             int floor = rows.Select(Matches).OrderDescending().ElementAt(2);
             if (floor > 0) rows = rows.Where(o => Matches(o) >= floor).ToArray();
         }
-        int weaker = 0;
+        int beforeFit = rows.Length;
+        if (BuildValue.Equipment(it)) rows = MarketFit.Closest(rows, now);
+        int weaker = beforeFit - rows.Length;
         if (it.Kind == "rare" && !it.IsWaystone && !secondary && !relaxed && stats.Length >= 3 &&
             !Comparison.ByDamage(stats) && !Comparison.OpenShield(it))
         {
             var closer = PreferCloseRolls(rows, stats, now);
-            weaker = rows.Length - closer.Length;
+            weaker += rows.Length - closer.Length;
             rows = closer;
         }
         ComparableLot Lot(Offer o) => new(Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency),
             o.Row.Rolls.Select(v => v > 0 ? (double?)v : null).ToArray(), Age(o.Row.Indexed, now),
-            o.Row.Level, o.Row.Base, o.Row.Advantage, o.Price);
+            o.Row.Level, o.Row.Base, o.Row.Advantage, o.Price, Fit: o.Row.Fit);
         string Upgrade(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) + " · " + o.Row.Advantage +
             (o.Row.Level > 0 ? $" · ур. {o.Row.Level}" : "");
         var references = upgrades.Take(1).Concat(upgrades.OrderBy(o => o.Price)).Distinct().Take(3).ToArray();
+        if (Comparison.BaseOnly(it, stats))
+            return new Quote
+            {
+                Live = true, Name = it.Name, Base = Comparison.Caption(it), Keys = stats, Slots = it.Layout.Summary,
+                ItemLevel = it.Level, Source = "TRADE  ·  " + now.ToLocalTime().ToString("HH:mm:ss"),
+                Notice = "Только та же база и уровень", Lots = rows.Concat(upgrades).Take(10).Select(Lot).ToArray(),
+                Reason = rows.Length + upgrades.Length > 0
+                    ? "Не удалось выделить ключевые свойства. Цены базы в «Лотах» могут сильно отличаться от цены вещи."
+                    : "Нет свежих цен для сравнения. Проверь объявления на Trade.",
+                Foot = "Trade 2  ·  без оценки"
+            };
         if (rows.Length < 3 && (rows.Length + upgrades.Length) > 0 &&
-            (it.CraftBase || it.IsWaystone || it.Kind == "unique" || Comparison.BaseMatters(it) || Comparison.NeedsExactCache(it)))
+            (it.CraftBase || it.IsWaystone || it.Kind == "unique" || BuildValue.Equipment(it)))
         {
             string OfferText(Offer o) => Num(o.Row.Amount) + " " + DisplayUnit(o.Row.Currency) +
                 (o.Row.Currency == "chaos" ? "" : "   ≈   " + Price(o.Price)) + "   ·   " + Age(o.Row.Indexed, now);
@@ -62,6 +75,7 @@ public static partial class LiveMarket
                 Details = string.Join("\n", rows.Select(OfferText)),
                 Extra = references.Length == 0 ? "" : "С дополнительными свойствами · вне оценки\n" + string.Join("\n", references.Select(Upgrade)),
                 ItemLevel = it.Level,
+                Slots = it.Layout.Summary,
                 Lots = rows.Concat(upgrades).Take(6).Select(Lot).ToArray(),
                 Reason = rows.Length > 0 && upgrades.Any(o => o.Price < rows[0].Price)
                     ? "Есть лоты с дополнительными бонусами дешевле. Близких аналогов мало, цена ненадёжна."
@@ -76,7 +90,8 @@ public static partial class LiveMarket
         };
         bool bait = false;
         // A single extreme ask, or two in a cluster far below the next sellers.
-        for (int n = Math.Min(2, rows.Length - 4); n >= 1; n--)
+        double? direct = relaxed && BuildValue.Equipment(it) ? MarketFit.DirectCompetition(rows, now) : null;
+        for (int n = Math.Min(2, rows.Length - 4); direct == null && n >= 1; n--)
         {
             if (rows[n].Price > rows[n - 1].Price * 2.7 && rows[n + 2].Price < rows[n].Price * 1.7)
             {
@@ -86,6 +101,11 @@ public static partial class LiveMarket
         var evidence = new TradeEvidence(rows, stats, now);
         var sample = evidence.Sample;
         var (value, guidance) = SaleReference(it, stats, rows, sample, now);
+        if (direct is double cap && cap < value)
+        {
+            value = cap;
+            guidance = "Два свежих лота из исходного поиска дешевле. Ориентир ограничен их ценой.";
+        }
         double ex = rates.InChaos("exalted"), div = rates.InChaos("divine");
         bool extra = it.V("extra_sockets") > 0;
         bool expensive = div > 0 ? value >= div * .75 : value >= 10;
@@ -96,7 +116,7 @@ public static partial class LiveMarket
             it.CraftBase ? Crafting.Caution(it, stats, rows) :
             Comparison.Variant(it) ? "Совпадают виды бонусов за гнездо. Сверь значения и число гнёзд перед продажей." :
             it.Kind == "unique" ? "Сравни вариант и роллы. Хороший экземпляр может стоить дороже." :
-            weaker > 0 ? $"Исключено лотов с несколькими более слабыми свойствами — {weaker}. Сверь оставшиеся предложения." :
+            weaker > 0 ? $"Исключено менее похожих лотов — {weaker}. Сверь оставшиеся предложения." :
             secondary && rows.Count(o => Matches(o) > 0) < 3 ? "Мало совпадений по дополнительным свойствам. Проверь ближайшие лоты." :
             upgrades.Length > 0 ? "Предметы с дополнительными бонусами к урону или уровням вынесены отдельно в «Лоты»." :
             it.Corrupt || it.Fractured || it.Special ? "Есть особые свойства. Сверь базу, раскол и осквернение." :
@@ -133,6 +153,7 @@ public static partial class LiveMarket
             Estimate = estimate,
             Relaxed = relaxed,
             ItemLevel = it.Level,
+            Slots = it.Layout.Summary,
             Lots = rows.Concat(references).Select(Lot).ToArray(),
             Reason = reason,
             MarketTotal = total,
@@ -158,9 +179,12 @@ public static partial class LiveMarket
     static (double, string) SaleReference(Item target, KeyStat[] keys, Offer[] rows, PriceSample sample, DateTimeOffset now)
     {
         double typical = sample.AskingPrice(target.CraftBase);
+        if (BuildValue.Equipment(target)) typical = MarketFit.AskingPrice(rows, typical, now);
+        if (BuildValue.Equipment(target) && keys.Length == 2 && keys.Any(k => k.TradeId == "@ilvl"))
+            return (typical, "Ориентир по базе, уровню и одному свойству. Сравни другие бонусы вручную.");
         if (Crafting.DefenceWithLight(target))
             return (sample.Median, "Ориентир по базе, уровню и защите. «Точнее» добавит меткость и радиус обзора.");
-        if (Comparison.ByDamage(keys) && keys.Any(k => k.TradeId.StartsWith("explicit.")))
+        if (Comparison.ByDamage(keys) && keys.Count(k => k.Key.StartsWith("adds # to #")) == 2)
         {
             string warning = sample.Wide ? "Цены сильно расходятся, сверь лоты." :
                 rows.Length < 5 ? "Мало аналогов, сверь лоты." : "Проверь остальные свойства.";

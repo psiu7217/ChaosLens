@@ -21,19 +21,7 @@ public static partial class Comparison
     internal static bool DamageRing(Item it) => it.Kind == "rare" && it.Category == "Ring" &&
         it.Explicit.Any(p => p.Value >= 25 && DamageLabel(p.Key) != "");
 
-    internal static bool OpenDamageRing(Item it)
-    {
-        // Mana regeneration and light radius can be two lines of one suffix.
-        // Only infer a spare prefix when all other mod families are accounted for.
-        if (!DamageRing(it) || it.Corrupt || it.Special || it.Fractured || it.Unknown.Count != 0 ||
-            it.Explicit.Count != 6 || it.ExplicitLines != 6) return false;
-        var rolls = it.Explicit;
-        return rolls.GetValueOrDefault("#% increased mana regeneration rate") is >= 18 and <= 22 &&
-            rolls.GetValueOrDefault("#% increased light radius") == 15 &&
-            rolls.Keys.Any(k => k.StartsWith("adds # to #") && k.EndsWith("damage to attacks")) &&
-            rolls.Keys.Any(k => k is "# to strength" or "# to dexterity" or "# to intelligence") &&
-            rolls.Keys.Any(k => k is "#% to fire resistance" or "#% to cold resistance" or "#% to lightning resistance");
-    }
+    internal static bool OpenDamageRing(Item it) => DamageRing(it) && it.Layout.Prefixes > 0;
 
     // Trade indexes defence and physical weapon damage at attainable 20% quality.
     // The local snapshot model has its own (zero-quality) units.
@@ -42,6 +30,13 @@ public static partial class Comparison
 
     static KeyStat LiveStat(Item it, KeyStat stat)
     {
+        if (it.Weapon && stat.TradeId is "@dps" or "@pdps")
+        {
+            double physical = AtQuality(it.Physical, it.Quality);
+            return stat with { Roll = stat.TradeId == "@pdps" ? physical : it.Total - it.Physical + physical,
+                Label = (stat.TradeId == "@pdps" ? "Физ./с" : "Урон/с") + (it.Quality < 20 ? " (20%)" : ""),
+                Hint = $"Сейчас {Num(stat.Roll)} урона/с. Trade учитывает качество до 20% для физического урона." };
+        }
         if (it.Kind == "rare" && it.Category == "Shield" && stat.TradeId == "@ar")
             return stat with
             {
@@ -65,12 +60,9 @@ public static partial class Comparison
         return stat with { Roll = TradeValue(it, stat), Label = total ? stat.Label + " ∑" : stat.Label };
     }
 
-    // Only infer two free mods for this unambiguous three-prefix, one-suffix
-    // combination. Counting arbitrary tooltip lines fails for hybrid affixes.
     internal static bool ShieldAffixes(Item it) =>
-        it.Unknown.Count == 0 && it.ExplicitLines == 4 && it.Explicit.Count == 4 &&
-        it.Explicit.ContainsKey("# to armour") && it.Explicit.ContainsKey("#% increased armour") &&
-        it.Explicit.ContainsKey(Life) && it.Explicit.ContainsKey(Strength);
+        it.Layout is { Prefixes: 0, Suffixes: 2 } && it.Explicit.ContainsKey("# to armour") &&
+        it.Explicit.ContainsKey("#% increased armour") && it.Explicit.ContainsKey(Life) && it.Explicit.ContainsKey(Strength);
 
     internal static bool OpenShield(Item it) =>
         it.Kind == "rare" && it.Category == "Shield" && it.Level > 0 && !it.Corrupt && !it.Special &&
@@ -96,6 +88,17 @@ public static partial class Comparison
 
     internal static bool ByDamage(KeyStat[] keys) => keys.Any(s => s.TradeId == "@dps" && s.SearchCeiling != null);
 
+    // Reserve room for build-defining stats first. Physical DPS, free slots
+    // and supporting rolls compete for the remaining filter budget.
+    static KeyStat[] MixedWeapon(KeyStat[] usable, KeyStat[] damage)
+    {
+        var core = usable.Where(k => BuildValue.Anchor(k.Key) || k.TradeId == "@rune_sockets")
+            .Concat(damage.Where(k => k.TradeId == "@dps" || k.TradeId.StartsWith("explicit.")));
+        var options = damage.Where(k => k.TradeId is "@pdps" or EmptyMods)
+            .Concat(usable.Where(k => !k.Key.StartsWith("dps_"))).OrderByDescending(k => k.Rank);
+        return core.Concat(options).DistinctBy(k => k.TradeId).Take(5).Append(damage.Single(k => k.TradeId == "@ilvl")).ToArray();
+    }
+
     static KeyStat[] ElementRolls(Item it, double total)
     {
         // Only local, explicit damage. DPS from runes or a tiny extra roll
@@ -116,15 +119,6 @@ public static partial class Comparison
             pair[1] with { SearchFloor = Math.Max(1, Math.Floor(pair[1].Roll * .75)) }
         ];
     }
-
-    // Both rolls must fit the same weapon prefix tier. In particular, never
-    // group an arbitrary accuracy roll with a large pure physical prefix.
-    static bool HybridPhysical(Item it) =>
-        (it.Explicit.GetValueOrDefault("#% increased physical damage"), it.Explicit.GetValueOrDefault("# to accuracy rating")) is
-            (>= 15 and <= 19, >= 16 and <= 20) or (>= 20 and <= 24, >= 21 and <= 46) or
-            (>= 25 and <= 34, >= 47 and <= 72) or (>= 35 and <= 44, >= 73 and <= 97) or
-            (>= 45 and <= 54, >= 98 and <= 123) or (>= 55 and <= 64, >= 124 and <= 149) or
-            (>= 65 and <= 74, >= 150 and <= 174) or (>= 75 and <= 79, >= 175 and <= 200);
 
     static KeyStat[] DamageRolls(Item it)
     {
@@ -150,12 +144,9 @@ public static partial class Comparison
                 Hint = $"Сейчас {Num(it.Physical)} физ. урона/с. Сравнение с учётом качества."
             });
         keys.AddRange(elements);
-        // Two elemental prefixes, the physical/accuracy hybrid and life on hit.
-        // Do not infer open slots just by subtracting the number of text lines.
-        if (mixed && it.ExplicitLines == 5 && it.Explicit.Count == 5 && it.Unknown.Count == 0 &&
-            HybridPhysical(it) && it.Explicit.ContainsKey("grants # life per enemy hit"))
-            keys.Add(new("empty_mods", "Свободно свойств", 2, 70, EmptyMods, true)
-                { Hint = "При совместном префиксе физического урона и меткости остаются два места. Сверь с Alt." });
+        if (it.Layout.Free is >= 2 and <= 3 && it.Level >= 75)
+            keys.Add(new("empty_mods", "Свободно свойств", it.Layout.Free.Value, 70, EmptyMods, true)
+                { Hint = it.Layout.Summary + ". Поиск проверяет суммарное число свободных мест." });
         keys.Add(new("ilvl", "Ур. предмета", it.Level, 100, "@ilvl", true));
         return keys.ToArray();
     }

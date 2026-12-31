@@ -38,13 +38,17 @@ public class Item
     public bool CraftBase, IsWaystone;
     internal bool CanSearchTrade => !Unid && (Kind is "rare" or "unique" || CraftBase || IsWaystone);
     public readonly List<KeyStat> Affixes = new();
-    public bool OpenAffix => CraftBase && Kind == "magic" && Affixes.Count == 1 && Unknown.Count == 0;
+    public bool OpenAffix => CraftBase && Kind == "magic" && Unknown.Count == 0 &&
+        (Affixes.Count == 1 || Layout.Free == 1);
     public int Stack = 1, Sockets, Level, Tier;
     public double Quality, Aps, Armour, Evasion, Shield, Physical, Total, Crit;
     public readonly Dictionary<string, double> Values = new();
     public readonly Dictionary<string, string> Ids = new(), Labels = new();
     public readonly Dictionary<string, double> Explicit = new();
     internal int ExplicitLines;
+    internal readonly List<ModLine> ModLines = new();
+    AffixLayout? layout;
+    internal AffixLayout Layout => layout ??= AffixLayout.Analyse(this);
     public KeyStat? Granted;
     internal bool UsesCharges => Category is "Flask" or "Charm";
     public bool Caster => Category is "Wand" or "Staff" or "Sceptre";
@@ -140,6 +144,8 @@ public class Item
         if (it.Kind == "unique" && name[3] != "" && it.Category == "") it.Category = Lexicon.Item(name[3])[1];
         it.PremiumBase = Regex.IsMatch(it.BaseEn, @"^(Breach|Prismatic|Runeforged|Runemastered|Unset|Stellar|Kalandra|Golden|Solar|Lunar|Amethyst|Gold (Ring|Amulet)|Cultist)\b", RegexOptions.IgnoreCase);
         bool inMods = false, top = false, implicitMod = false, fracturedMod = false, socketMod = false;
+        int block = 0, group = 0, tier = 0;
+        bool prefix = false;
         // A charm's built-in effect can be numeric (e.g. a resistance). In a
         // standard item copy this section precedes the separate item level.
         bool charmHeader = it.Category == "Charm" && lines.Any(s =>
@@ -147,11 +153,15 @@ public class Item
         foreach (var line in lines.Skip(r + header.Length + 1))
         {
             var l = Clean(line);
-            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; socketMod = false; continue; }
+            if (l.StartsWith("----")) { top = false; implicitMod = false; fracturedMod = false; socketMod = false; group = tier = 0; continue; }
             if (l.StartsWith('{'))
             {
                 inMods = true;
-                top = Regex.IsMatch(l, @"(?:уровень|tier):\s*1\)");
+                var heading = Regex.Match(l, @"(?:уровень|ранг|tier):\s*(\d{1,2})\)");
+                int.TryParse(heading.Groups[1].Value, out tier);
+                top = tier == 1;
+                prefix = l.Contains("префикс") || l.Contains("prefix");
+                group = prefix || l.Contains("суффикс") || l.Contains("suffix") ? ++block : 0;
                 implicitMod = l.Contains("implicit") || l.Contains("собственное");
                 socketMod = l.Contains("rune") || l.Contains("руна") || l.Contains("enchant") || l.Contains("зачарован");
                 fracturedMod = l.Contains("расколот") || l.Contains("fractured");
@@ -257,7 +267,9 @@ public class Item
                 (matched[1].StartsWith("explicit.") || it.Category == "Relic" && matched[1].StartsWith("sanctum.")))
             {
                 it.ExplicitLines++;
+                it.ModLines.Add(new(key, numbers, group, prefix, tier));
                 if (numbers.Length > 0) it.Explicit[key] = it.Explicit.GetValueOrDefault(key) + val;
+                else if (key.Contains("additional arrow") || key.Contains("additional projectile")) it.Explicit[key] = val;
             }
             if (it.CraftBase)
             {

@@ -45,7 +45,7 @@ public static class Valuation
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
             catch (TradeUnavailable e) { fallback = e.Message; missing = e; }
-            catch (OperationCanceledException) { fallback = "Trade не ответил за 7 с"; }
+            catch (OperationCanceledException) { fallback = "Истекло время ожидания Trade"; }
             catch (System.Net.Http.HttpRequestException) { fallback = "Trade недоступен"; }
             catch (Exception e) when (e is JsonException or InvalidOperationException or InvalidDataException or FormatException or IOException)
             { fallback = "Ошибка данных Trade"; }
@@ -96,6 +96,7 @@ public static class Valuation
         {
             Name = Exchange.Name(i),
             Base = i.Name == i.Base && !i.IsWaystone ? i.Class : Comparison.Caption(i),
+            Slots = i.Layout.Summary,
             Keys = keys
         };
         if (i.CanSearchTrade) Comparison.AttachTradeLinks(q, i, liveKeys);

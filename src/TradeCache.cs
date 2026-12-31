@@ -28,9 +28,13 @@ public sealed class TradeCache(string file)
             it.Corrupt,
             it.Fractured,
             it.Special,
-            comparison = Crafting.DefenceWithLight(it) || it.Weapon && it.Kind == "rare" && Comparison.ByDamage(Comparison.ForTrade(it)) ? 6 :
-                Comparison.DamageRing(it) ? 5 : Comparison.OpenShield(it) ? 4 :
-                it.Kind == "rare" && (it.Category is "Ring" or "Shield" || it.Weapon) ? 3 : 2,
+            comparison = BuildValue.Equipment(it) || it.CraftBase
+                ? (object)new
+                {
+                    schema = 7, it.Layout.Prefixes, it.Layout.Suffixes,
+                    modTiers = it.ModLines.OrderBy(m => m.Key).Select(m => it.Layout.Tier(m.Key))
+                }
+                : 2,
             skill = it.Granted?.TradeId,
             skillLevel = it.Granted?.Roll,
             explicitMods = it.Explicit.OrderBy(x => x.Key),
@@ -91,6 +95,7 @@ public sealed class TradeCache(string file)
                     Base = Comparison.Caption(it),
                     Keys = keys,
                     ItemLevel = it.Level,
+                    Slots = it.Layout.Summary,
                     Source = "Кэш Trade",
                     Estimate = new(PriceSource.SavedTrade, e.Value, new PriceSample(e.Prices)),
                     Status = "Прошлая проверка   " + e.Stamp.ToLocalTime().ToString("dd.MM · HH:mm"),
