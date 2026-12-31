@@ -429,13 +429,25 @@ internal static class TradeChecks
             test(afterPause.Live && other.Count == 2, "server limit expires without manual reset");
         }
         finally { foreach (var f in limits.GetFiles()) f.Delete(); limits.Delete(); }
-        var sparse = new Fake((r, n) => r.Method == HttpMethod.Post ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() }));
-        var thin = await Valuation.Check(ru, client: new(sparse, () => now), fixedRates: rates);
-        test(thin.Live && thin.Value == null && thin.Lots.Length == 2 && thin.Details.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
+        var sparseTime = now;
+        HttpResponseMessage Sparse(HttpRequestMessage r, int n)
+        {
+            // Let the local pacing interval expire before the optional wider lookup.
+            sparseTime = sparseTime.AddSeconds(3);
+            return r.Method == HttpMethod.Post ? Offers(r, n) : Reply(new { result = ids.Take(2).Select(Row).ToArray() });
+        }
+        var sparse = new Fake(Sparse);
+        var thin = await Valuation.Check(ru, client: new(sparse, () => sparseTime), fixedRates: rates);
+        test(thin.Problem == null && thin.Live && thin.Value == null && thin.Lots.Length == 2 && thin.Details.Contains("2.67 c") && thin.Trade.EndsWith("/test-id") && thin.Quick == null, "preserve sparse market evidence");
         var partial = new PriceSession();
         await partial.Start("thin", _ => Task.FromResult(thin));
         var thinAgain = await partial.Start("thin", _ => throw new Exception("sparse query duplicated"));
         test(thinAgain.Reused && thinAgain.Live && thinAgain.Value == null && thinAgain.Quick == null && thinAgain.Reason == thin.Reason, "sparse results keep market warnings");
+        var widerDenied = new Fake((r, n) => n <= 2 ? Sparse(r, n) : new(HttpStatusCode.TooManyRequests));
+        var firstOnly = await Valuation.Check(ru, client: new(widerDenied, () => sparseTime), fixedRates: rates);
+        test(widerDenied.Count == 3 && firstOnly.Live && firstOnly.Lots.Length == 2 &&
+            firstOnly.Problem?.Title == TradeProblem.Limit && firstOnly.Problem.SecondsLeft(sparseTime) == 60,
+            "refused wider lookup keeps both original lots and the active pause");
         var limited = new Fake((_, _) => new(HttpStatusCode.Forbidden));
         var limitedClient = new TradeClient(limited);
         for (int i = 0; i < 2; i++) await Valuation.Check(ru, client: limitedClient, fixedRates: rates);
