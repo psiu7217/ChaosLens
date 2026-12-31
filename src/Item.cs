@@ -50,6 +50,7 @@ public class Item
     public readonly Dictionary<string, double> Values = new();
     public readonly Dictionary<string, string> Ids = new(), Labels = new();
     public readonly Dictionary<string, double> Explicit = new();
+    internal readonly Dictionary<string, double> Implicit = new();
     internal int ExplicitLines;
     internal readonly List<ModLine> ModLines = new();
     AffixLayout? layout;
@@ -267,6 +268,8 @@ public class Item
                     it.Granted = new(key, matched[1] == "skill.mana_drain" ? "Вытягивание маны" : "Ур. умения базы", val, 100, matched[1], true);
                 continue;
             }
+            if (implicitMod || l.Contains("(implicit)") || l.Contains("(собственное)"))
+                it.Implicit[key] = it.Implicit.GetValueOrDefault(key) + val;
             if (!implicitMod && !socketMod && !l.Contains("(implicit)") && !l.Contains("(rune)") &&
                 !l.Contains("(enchant)") && !l.Contains("(руна)") && !l.Contains("(собственное)") &&
                 (matched[1].StartsWith("explicit.") || it.Category == "Relic" && matched[1].StartsWith("sanctum.")))

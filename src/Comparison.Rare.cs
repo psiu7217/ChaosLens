@@ -30,6 +30,7 @@ public static partial class Comparison
 
     static KeyStat LiveStat(Item it, KeyStat stat)
     {
+        if (RareAmulet(it)) return AmuletStat(it, stat);
         if (it.Weapon && stat.TradeId is "@dps" or "@pdps")
         {
             double physical = AtQuality(it.Physical, it.Quality);

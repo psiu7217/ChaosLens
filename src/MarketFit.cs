@@ -68,6 +68,25 @@ internal static class MarketFit
         return null;
     }
 
+    // Broad amulet markets often mix ordinary rolls and much stronger upgrades.
+    // Three independently priced substitutes can bound the ask when the next
+    // group costs at least twice as much. Require recent or same-base support.
+    internal static double? AmuletCompetition(Item item, KeyStat[] keys, Offer[] rows, DateTimeOffset now)
+    {
+        if (!Comparison.RareAmulet(item) || item.Special || item.Fractured || item.Corrupt ||
+            item.Unknown.Count != 0 || item.PremiumBase || keys.Length < 4 ||
+            keys.Any(k => k.Secondary || BuildValue.Anchor(k.Key) || k.Key is Comparison.Spirit or Comparison.MaxMana) ||
+            rows.Length < 4 || rows[2].Price > rows[0].Price * 1.25 || rows[3].Price < rows[2].Price * 2)
+            return null;
+        var group = rows.Take(3).ToArray();
+        if (group.Any(o => o.Row.Fit is null or < .60 ||
+            keys.Where((k, i) => o.Row.Rolls.ElementAtOrDefault(i) < k.Roll * (k.Exact ? 1 : .9)).Any()))
+            return null;
+        bool same = group.Any(o => o.Row.Base == item.BaseEn && now - o.Row.Indexed <= TimeSpan.FromDays(3) &&
+            !keys.Where((k, i) => o.Row.Rolls.ElementAtOrDefault(i) < k.Roll).Any());
+        return same || group.Count(o => now - o.Row.Indexed <= TimeSpan.FromHours(36)) >= 2 ? rows[2].Price : null;
+    }
+
     // Interpolate at the 40th percentile of seller weights. At equal weights
     // this is the usual linear sample quantile. Do not invent extra sellers.
     internal static double AskingPrice(Offer[] rows, double baseline, DateTimeOffset now)

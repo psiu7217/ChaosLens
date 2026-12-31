@@ -90,6 +90,15 @@ public static partial class Comparison
         Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
         if (live && BuildValue.Equipment(it))
         {
+            if (it.Category == "Amulet")
+            {
+                Add(MaxMana, "Макс. мана %", 88);
+                Add(FlatShield, "Энерг. щит", 35 + it.V(FlatShield) * .45);
+                Add(EvasionPercent, "Уклонение %", 53 + it.V(EvasionPercent) * .3);
+                Add("#% increased armour", "Броня %", 50 + it.V("#% increased armour") * .3);
+                Add(Accuracy, "Меткость", 34 + Math.Min(50, it.V(Accuracy) * .13));
+                Add(GlobalCrit, "Шанс крита %", 22 + it.V(GlobalCrit));
+            }
             if (it.Category is "Ring" or "Amulet" or "Belt")
             {
                 Add(SpellCost, "Эфф. маны чар %", 90);
@@ -138,6 +147,7 @@ public static partial class Comparison
                 .Where(s => !it.Weapon || s.Key is not ("# to strength" or "# to dexterity" or "# to intelligence") || s.Roll >= 35)
                 .Select(s => LiveStat(it, s)).Where(s => s.Roll > 0).ToArray();
             if (BaseMatters(it)) return CasterRolls(usable);
+            if (RareAmulet(it) && (ManaPair(it) || !CasterAccessory(it))) return AmuletRolls(it, usable);
             if (CasterAccessory(it)) return AccessoryRolls(it, usable);
             if (OpenShield(it)) return ShieldRolls(it, usable);
             if (CanCompareDamage(it) && usable.Any(k => k.Key.StartsWith("dps_")))
@@ -163,6 +173,9 @@ public static partial class Comparison
     // The trade site's pseudo filters include attribute bonuses.
     public static double TradeValue(Item it, KeyStat stat)
     {
+        if (stat.TradeId.StartsWith("implicit.")) return it.Implicit.GetValueOrDefault(stat.Key);
+        if (RareAmulet(it) && stat.TradeId.StartsWith("explicit.") && !stat.Combined)
+            return it.Explicit.GetValueOrDefault(stat.Key);
         if (stat.TradeId.StartsWith("explicit.") && !stat.Combined && it.Explicit.TryGetValue(stat.Key, out var roll)) return roll;
         double all = it.V("# to all attributes");
         return stat.Key switch
@@ -192,9 +205,10 @@ public static partial class Comparison
             "# to strength" or "# to dexterity" or "# to intelligence" => Math.Ceiling(s.Roll * .85),
             _ => Math.Ceiling(s.Roll * .92)
         });
-    internal static bool RequiresBase(Item item, KeyStat[] keys) => item.CraftBase || item.Kind == "unique" ||
+    internal static bool RequiresBase(Item item, KeyStat[] keys, bool relaxed = false) =>
+        !OtherManaBases(item, keys, relaxed) && (item.CraftBase || item.Kind == "unique" ||
         item.IsWaystone || item.Category == "Jewel" || item.PremiumBase || BaseMatters(item) || CasterAccessory(item) || ByDamage(keys) ||
-        keys.Any(k => k.TradeId == "@ilvl") || item.Weapon && item.Values.Keys.Any(BuildValue.Anchor);
+        keys.Any(k => k.TradeId == "@ilvl") || item.Weapon && item.Values.Keys.Any(BuildValue.Anchor));
 
     public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool relaxed = false)
     {
@@ -230,7 +244,7 @@ public static partial class Comparison
         var q = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
         if (unique && !Regex.IsMatch(it.English, @"[а-яА-Я]")) q["name"] = it.English;
         if (unique && !q.ContainsKey("name")) return null;
-        if ((strict || cat == "" || RequiresBase(it, keys)) &&
+        if ((strict || cat == "" || RequiresBase(it, keys, relaxed)) &&
             !Regex.IsMatch(it.BaseEn, @"[а-яА-Я]")) q["type"] = it.BaseEn;
         if (it.CraftBase && !q.ContainsKey("type")) return null;
         if (!q.ContainsKey("type") && !q.ContainsKey("name") && (cat == "" || unique)) return null;

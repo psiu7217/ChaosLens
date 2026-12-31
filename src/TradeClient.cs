@@ -27,6 +27,7 @@ public sealed class TradeClient
     readonly Dictionary<string, DateTimeOffset> resume = new();
     readonly Dictionary<string, string> policy = new();
     readonly Dictionary<string, Queue<DateTimeOffset>> history = new();
+    bool reserveSearch;
     readonly Func<DateTimeOffset> clock;
     readonly string? pauseFolder;
     public TradeClient(HttpMessageHandler? handler = null, Func<DateTimeOffset>? now = null)
@@ -83,6 +84,7 @@ public sealed class TradeClient
             WaitUntil("all", pause > 0 ? pause + 1 : 60, serverLimit: true);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             WaitUntil("all", 300, serverLimit: true);
+        if (bucket == "search") reserveSearch = false;
         foreach (var rule in Read("X-Rate-Limit-Rules").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var key = "X-Rate-Limit-" + rule;
@@ -94,6 +96,10 @@ public sealed class TradeClient
                 var status = states[j].Split(':').Select(Number).ToArray();
                 if (limit.Length != 3 || status.Length != 3 || limit[0] <= 0 || limit[1] <= 0) continue;
                 if (status[2] > 0) WaitUntil("all", status[2] + 1, serverLimit: true);
+                // Reserve the last calls for the user's next F3, including
+                // traffic counted by Trade from other clients on the same IP.
+                if (bucket == "search" && status[0] >= limit[0] * .80)
+                    reserveSearch = true;
                 if (status[0] >= limit[0])
                 {
                     // With no timestamps for other apps, use the whole period conservatively.
@@ -222,6 +228,7 @@ public sealed class TradeClient
 
     async Task<bool> ReadyForWider(CancellationToken cancel)
     {
+        if (reserveSearch) return false;
         var next = resume.GetValueOrDefault("search") - clock();
         if (next.TotalSeconds > 2.1 || resume.GetValueOrDefault("all") > clock()) return false;
         if (next.TotalMilliseconds > 0) await Task.Delay(next + TimeSpan.FromMilliseconds(20), cancel);
@@ -238,13 +245,13 @@ public sealed class TradeClient
         foreach (var row in json["result"]!.AsArray().OfType<JsonObject>())
         {
             string id = row["id"]?.ToString() ?? "";
-            if (page.Ids.Contains(id) && Parse(row, item, stats) is Listing listing)
+            if (page.Ids.Contains(id) && Parse(row, item, stats, relaxed: original != null) is Listing listing)
                 results.Add(listing with { Direct = original?.Contains(id) == true });
         }
         return results;
     }
 
-    static int? AffixCount(JsonObject data, bool prefixesOnly = false)
+    static int? AffixCount(JsonObject data, char? side = null)
     {
         // Anonymous responses nest the same named hybrid under both lines.
         // Include crafted suffixes, even if they have no explicit hash.
@@ -259,11 +266,11 @@ public sealed class TradeClient
                 foreach (var mod in mods)
                 {
                     if (mod is not JsonObject info || info["name"]?.ToString() is not { Length: > 0 } name) return null;
-                    if (prefixesOnly)
+                    if (side.HasValue)
                     {
                         string tier = info["tier"]?.ToString() ?? "";
-                        if (tier.StartsWith('S')) continue;
-                        if (!tier.StartsWith('P')) return null;
+                        if (tier.Length < 2 || tier[0] is not ('S' or 'P')) return null;
+                        if (tier[0] != side) continue;
                     }
                     names.Add(name);
                 }
@@ -343,9 +350,11 @@ public sealed class TradeClient
         for (int j = 0; j < stats.Length; j++)
         {
             var stat = stats[j];
-            if (stat.TradeId == Comparison.EmptyPrefixes)
+            if (stat.TradeId is Comparison.EmptyPrefixes or Comparison.EmptySuffixes)
             {
-                int? open = AffixCount(data, prefixesOnly: true) is int used ? 3 - used : other.Layout.Prefixes;
+                bool prefix = stat.TradeId == Comparison.EmptyPrefixes;
+                int? open = AffixCount(data, prefix ? 'P' : 'S') is int used ? 3 - used :
+                    prefix ? other.Layout.Prefixes : other.Layout.Suffixes;
                 if (open == null || open < stat.Roll) return null;
                 values[j] = open.Value;
                 continue;
@@ -384,7 +393,8 @@ public sealed class TradeClient
                 if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if ((byDamage || casterAccessory && (Comparison.SpellRoll(stat.Key) || stat.Key == Comparison.ManaRegen) ||
+            if ((byDamage || Comparison.RareAmulet(target) && !stat.Secondary ||
+                casterAccessory && (Comparison.SpellRoll(stat.Key) || stat.Key == Comparison.ManaRegen) ||
                 defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
@@ -392,7 +402,7 @@ public sealed class TradeClient
             fit = MarketFit.Compare(target, other, stats, values);
         return values;
     }
-    public static Listing? Parse(JsonObject row, Item target, KeyStat[] stats)
+    public static Listing? Parse(JsonObject row, Item target, KeyStat[] stats, bool relaxed = false)
     {
         if (row["gone"]?.GetValue<bool>() == true || row["item"] is not JsonObject data ||
            row["listing"] is not JsonObject listing || listing["price"] is not JsonObject price) return null;
@@ -401,8 +411,10 @@ public sealed class TradeClient
            (data["corrupted"]?.GetValue<bool>() ?? false) != target.Corrupt || data["identified"]?.GetValue<bool>() == false) return null;
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
-        if (Comparison.RequiresBase(target, stats) && target.BaseEn != baseType) return null;
-        if (Comparison.CasterAccessory(target) && (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured) return null;
+        if (Comparison.RequiresBase(target, stats, relaxed) && target.BaseEn != baseType) return null;
+        if (Comparison.RareAmulet(target) && Lexicon.Item(baseType)[1] != "Amulet") return null;
+        if ((Comparison.CasterAccessory(target) || Comparison.RareAmulet(target)) &&
+            (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured) return null;
         int level = (int)Feed.Read(data["ilvl"]);
         if (stats.Any(k => k.TradeId == "@ilvl") && level < target.Level) return null;
         if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;

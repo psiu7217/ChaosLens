@@ -83,7 +83,7 @@ public partial class Card : Window
         foreach (var k in q.Keys)
         {
             if (k.TradeId == "@ilvl" && Comparison.ByDamage(q.Keys)) continue;
-            if (k.TradeId is Comparison.EmptyMods or Comparison.EmptyPrefixes && q.Slots != "") continue;
+            if (k.TradeId is Comparison.EmptyMods or Comparison.EmptyPrefixes or Comparison.EmptySuffixes && q.Slots != "") continue;
             var stat = new DockPanel();
             var number = new TextBlock
             {

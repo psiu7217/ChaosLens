@@ -180,6 +180,10 @@ public static partial class LiveMarket
     {
         double typical = sample.AskingPrice(target.CraftBase);
         if (BuildValue.Equipment(target)) typical = MarketFit.AskingPrice(rows, typical, now);
+        if (Comparison.ManaPair(target) && keys.Any(k => k.Key == Comparison.Mana) && keys.Any(k => k.Key == Comparison.MaxMana))
+            return (typical, "Учтены прибавка к мане и процент максимума маны. Сверь остальные свойства в «Лотах».");
+        if (MarketFit.AmuletCompetition(target, keys, rows, now) is double competition && competition < typical)
+            return (competition, "У трёх продавцов близкие цены. Следующая группа стоит как минимум вдвое дороже.");
         if (Comparison.CasterAccessory(target))
         {
             if (target.Explicit.Keys.Any(k => (Comparison.SpellRoll(k) || k == Comparison.ManaRegen) &&

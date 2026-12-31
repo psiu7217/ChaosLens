@@ -18,6 +18,23 @@ internal static class SearchPlan
         }
         var keys = initial;
         var last = query;
+        if (Comparison.ManaPair(item))
+        {
+            // Hold the mana pair, cast tier and craft slots. Drop one
+            // supporting roll before ever relaxing a core build requirement.
+            for (int step = 0; step < 2; step++)
+            {
+                var drop = keys.OrderBy(k => k.Rank).FirstOrDefault(k => !BuildValue.Protected(k) &&
+                    k.Key is not (Comparison.Mana or Comparison.MaxMana or Comparison.CastSpeed) &&
+                    !k.TradeId.StartsWith("implicit."));
+                keys = keys.Where(k => k != drop).Select(k => k with { SearchFloor = Comparison.Minimum(k) }).ToArray();
+                if (Comparison.Query(item, keys, relaxed: true) is not { } alternative ||
+                    JsonNode.DeepEquals(last, alternative)) yield break;
+                yield return new(keys, alternative);
+                last = alternative;
+            }
+            yield break;
+        }
         var pair = Comparison.CasterAccessory(item) ? Comparison.AccessoryPair(item, initial) : [];
         for (int step = 1; step <= 2; step++)
         {
