@@ -27,7 +27,12 @@ public static class Lexicon
             if ((item.Weapon || item.Caster) && For("weapon") is { } weapon) return weapon;
             if (item.Kind == "unique" && For("unique") is { } unique) return unique;
         }
-        return Mods.GetValueOrDefault(template);
+        var match = Mods.GetValueOrDefault(template);
+        // The Russian attack-leech line is shared by local weapon and global rolls.
+        if (item?.Category is "Ring" or "Gloves" && match?[0] is
+            "leeches #% of physical damage as life" or "leeches #% of physical damage as mana")
+            return Mods.GetValueOrDefault(match[0].Replace("leeches #% of physical", "leech #% of physical attack"));
+        return match;
     }
 }
 

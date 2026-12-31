@@ -27,7 +27,10 @@ def stat(text, category):
     return dict(Key=match[0].replace('+#', '#'), Bounds=values)
 
 
-natural = [m for m in mods.values() if m['domain'] == 'item' and m['generation_type'] in ('prefix', 'suffix')
+# Trade identifies 30–34% spell damage (Glyphic) as P1 even on ilvl 82
+# jewellery. Do not shift every tier for the unused Runic record.
+natural = [m for key, m in mods.items() if key != 'SpellDamageRing8'
+           and m['domain'] == 'item' and m['generation_type'] in ('prefix', 'suffix')
            and m.get('text') and not m.get('is_essence_only') and any(w['weight'] for w in m['spawn_weights'])]
 pools, by_base, compiled = [], {}, {}
 for base in bases.values():
@@ -38,6 +41,10 @@ for base in bases.values():
     if category not in armour | weapon | {'Amulet', 'Belt', 'Ring', 'Quiver'} and 'Hand ' not in category:
         continue
     tags = set(base.get('tags') or [])
+    # Genesis jewellery can roll caster and minion families. Explicit
+    # exclusions in spawn_weights still take priority over the tree tag.
+    if category in {'Ring', 'Amulet', 'Belt'}:
+        tags.update(('genesis_tree_caster', 'genesis_tree_minion'))
     allowed = tuple(i for i, m in enumerate(natural)
                     if next((w['weight'] for w in m['spawn_weights'] if w['tag'] in tags), 0) > 0)
     if not allowed:

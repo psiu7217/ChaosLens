@@ -180,6 +180,29 @@ public static partial class LiveMarket
     {
         double typical = sample.AskingPrice(target.CraftBase);
         if (BuildValue.Equipment(target)) typical = MarketFit.AskingPrice(rows, typical, now);
+        if (Comparison.CasterAccessory(target))
+        {
+            if (target.Explicit.Keys.Any(k => (Comparison.SpellRoll(k) || k == Comparison.ManaRegen) &&
+                keys.All(s => s.Key != k)))
+                return (typical, "Ориентир по части свойств. Полное сочетание может стоить дороже. Сверь лоты перед продажей.");
+            // Craftable jewellery can have a long tail of ambitious listings.
+            // Only match a cheaper equal-or-better competitor with a second
+            // recent seller in the same band. Never cap on a lone cheap ask.
+            if (keys.Any(k => k.TradeId == Comparison.EmptyPrefixes))
+            {
+                bool Meets(Offer offer, double ratio) => !keys.Where((k, i) =>
+                    offer.Row.Rolls.ElementAtOrDefault(i) < k.Roll * (k.Exact ? 1 : ratio)).Any();
+                var close = rows.Where(o => o.Row.Base == target.BaseEn && o.Row.Fit >= .80 &&
+                    now - o.Row.Indexed <= TimeSpan.FromHours(36) && Meets(o, .95)).ToArray();
+                for (int j = 1; j < close.Length; j++)
+                {
+                    var rival = close[j - 1];
+                    if (rival.Price >= typical) break;
+                    if (close[j].Price <= rival.Price * 1.65 && Meets(rival, 1))
+                        return (rival.Price, "Из двух свежих аналогов взят более дешёвый. Ключевые свойства у него такие же или выше.");
+                }
+            }
+        }
         if (BuildValue.Equipment(target) && keys.Length == 2 && keys.Any(k => k.TradeId == "@ilvl"))
             return (typical, "Ориентир по базе, уровню и одному свойству. Сравни другие бонусы вручную.");
         if (Crafting.DefenceWithLight(target))

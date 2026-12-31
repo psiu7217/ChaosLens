@@ -194,7 +194,7 @@
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel>
-                      <TextBlock Text="ОЦЕНКА" Style="{StaticResource Caption}"/>
+                      <TextBlock x:Name="PriceLabel" Text="ОЦЕНКА" Style="{StaticResource Caption}"/>
                       <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="42">
                         <TextBlock x:Name="Amount" FontSize="31" FontWeight="SemiBold" Foreground="#FFE3A7"/>
                       </Viewbox>

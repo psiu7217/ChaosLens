@@ -59,6 +59,7 @@ public partial class Card : Window
         Visible(PageBar, false);
         Rewards.Children.Clear();
         if (q.Rewards.Length > 0) ShowRewards(q.Rewards);
+        PriceLabel.Text = q.Relaxed ? "ОРИЕНТИР" : "ОЦЕНКА";
         Set(Amount, q.Headline);
         Set(SideLabel, q.Quick != null ? "БЫСТРЕЕ" : q.Equivalent != "" ? "ЭКВИВАЛЕНТ" : "");
         Set(Side, q.Quick != null ? q.Offer : q.Equivalent);
@@ -82,7 +83,7 @@ public partial class Card : Window
         foreach (var k in q.Keys)
         {
             if (k.TradeId == "@ilvl" && Comparison.ByDamage(q.Keys)) continue;
-            if (k.TradeId == Comparison.EmptyMods && q.Slots != "") continue;
+            if (k.TradeId is Comparison.EmptyMods or Comparison.EmptyPrefixes && q.Slots != "") continue;
             var stat = new DockPanel();
             var number = new TextBlock
             {
@@ -126,7 +127,9 @@ public partial class Card : Window
         Set(Stamp, q.Foot != "" ? q.Foot : "Локальный расчёт  ·  не связано с GGG");
         Set(KeyTip, key);
         Visible(Browse, q.Trade != ""); Visible(Exact, q.Strict != "");
-        Exact.Content = q.WiderLink ? "Шире  ↗" : Comparison.ByDamage(q.Keys) || q.Keys.Any(k => k.Combined || k.Secondary || Comparison.PerSocket(k.Key)) ? "Точнее  ↗" : "Та же база  ↗";
+        bool refine = Comparison.ByDamage(q.Keys) || q.Keys.Any(k => k.Combined || k.Secondary ||
+            Comparison.PerSocket(k.Key) || k.TradeId == Comparison.EmptyPrefixes);
+        Exact.Content = q.WiderLink ? "Шире  ↗" : refine ? "Точнее  ↗" : "Та же база  ↗";
         Exact.ToolTip = q.WiderLink && q.Keys.Any(k => Comparison.PerSocket(k.Key)) ? "Сохранить виды бонусов за гнездо и расширить диапазон значений" :
             q.WiderLink ? "Сравнить тот же уникальный предмет без части фильтров свойств" :
             q.Keys.Any(k => k.Secondary) ? "На той же базе с обязательными свойствами ◇ и полным минимумом уровня предмета" : "Сравнить на той же базе с более близкими роллами";

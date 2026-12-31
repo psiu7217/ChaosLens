@@ -74,15 +74,15 @@ public static partial class Comparison
         Add(Chaos, "Хаос %", 38 + it.V(Chaos) * 1.7, "pseudo.pseudo_total_chaos_resistance");
         Add(Rarity, "Редкость %", 46 + it.V(Rarity) * 1.7);
         Add("#% of armour also applies to elemental damage", "Броня к стихиям %", 76);
-        Add("#% increased cast speed", "Скорость чар %", 70);
+        Add(CastSpeed, "Скорость чар %", 70);
         Add("#% more spell damage", "Больше урона чар %", 80);
         Add(Decay, "Разложение %", 71 + it.V(Decay) * .3);
         Add(OnKill, "Мана за убийство", 36 + Math.Min(it.V(OnKill) * .3, 18));
         foreach (var k in it.Values.Keys.Where(ExtraElement))
             Add(k, k.Contains("fire") ? "Доп. огонь %" : k.Contains("cold") ? "Доп. холод %" :
                 k.Contains("lightning") ? "Доп. молния %" : "Доп. урон %", 62 + it.V(k) * .45);
-        Add("#% increased spell damage", "Урон чар %", 50 + it.V("#% increased spell damage") * .32);
-        Add("#% increased critical hit chance for spells", "Крит. чар %", 57);
+        Add(SpellDamage, "Урон чар %", 50 + it.V(SpellDamage) * .32);
+        Add(SpellCrit, "Крит. чар %", 57);
         Add("#% to critical damage bonus", "Крит. урон %", 69);
         Add("#% increased critical damage bonus", "Крит. урон %", 67);
         Add("#% increased maximum life", "Здоровье %", 87);
@@ -90,7 +90,13 @@ public static partial class Comparison
         Add("#% increased elemental damage with attacks", "Стихии атак %", 56);
         if (live && BuildValue.Equipment(it))
         {
-            Add("#% increased critical spell damage bonus", "Крит. урон чар %", 61);
+            if (it.Category is "Ring" or "Amulet" or "Belt")
+            {
+                Add(SpellCost, "Эфф. маны чар %", 90);
+                Add(Surge, "Колд. выброс %", 88);
+                if (CasterAccessory(it)) Add(ManaRegen, "Реген. маны %", 72);
+            }
+            Add(SpellBonus, "Крит. урон чар %", 61);
             Add("#% increased bonuses gained from equipped quiver", "Бонус колчана %", 78);
             Add("#% increased effect of socketed augment items", "Эффект рун %", 81);
             Add("minions deal #% increased damage", "Урон присп. %", 74);
@@ -132,6 +138,7 @@ public static partial class Comparison
                 .Where(s => !it.Weapon || s.Key is not ("# to strength" or "# to dexterity" or "# to intelligence") || s.Roll >= 35)
                 .Select(s => LiveStat(it, s)).Where(s => s.Roll > 0).ToArray();
             if (BaseMatters(it)) return CasterRolls(usable);
+            if (CasterAccessory(it)) return AccessoryRolls(it, usable);
             if (OpenShield(it)) return ShieldRolls(it, usable);
             if (CanCompareDamage(it) && usable.Any(k => k.Key.StartsWith("dps_")))
             {
@@ -186,7 +193,7 @@ public static partial class Comparison
             _ => Math.Ceiling(s.Roll * .92)
         });
     internal static bool RequiresBase(Item item, KeyStat[] keys) => item.CraftBase || item.Kind == "unique" ||
-        item.IsWaystone || item.Category == "Jewel" || item.PremiumBase || BaseMatters(item) || ByDamage(keys) ||
+        item.IsWaystone || item.Category == "Jewel" || item.PremiumBase || BaseMatters(item) || CasterAccessory(item) || ByDamage(keys) ||
         keys.Any(k => k.TradeId == "@ilvl") || item.Weapon && item.Values.Keys.Any(BuildValue.Anchor);
 
     public static JsonObject? Query(Item it, KeyStat[] keys, bool strict = false, bool relaxed = false)

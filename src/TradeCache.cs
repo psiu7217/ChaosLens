@@ -31,7 +31,7 @@ public sealed class TradeCache(string file)
             comparison = BuildValue.Equipment(it) || it.CraftBase
                 ? (object)new
                 {
-                    schema = 7, it.Layout.Prefixes, it.Layout.Suffixes,
+                    schema = Comparison.CasterAccessory(it) ? 8 : 7, it.Layout.Prefixes, it.Layout.Suffixes,
                     modTiers = it.ModLines.OrderBy(m => m.Key).Select(m => it.Layout.Tier(m.Key))
                 }
                 : 2,

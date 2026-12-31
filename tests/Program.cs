@@ -233,5 +233,6 @@ await OverlayChecks.Run(Test);
 await ModifierChecks.Run(rates, Test);
 await RareChecks.Run(rates, Test);
 await BuildChecks.Run(rates, Test);
+await AccessoryChecks.Run(rates, Test);
 await WaystoneChecks.Run(rates, Test);
 Console.WriteLine(checks + " checks OK.");

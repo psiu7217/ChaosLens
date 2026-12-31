@@ -32,9 +32,12 @@ public static partial class LiveMarket
         if (page.Broadened != null)
         {
             q.Relaxed = true;
-            var dropped = stats.ExceptBy(page.Broadened.Select(k => k.Key), k => k.Key).Select(k => k.Label.TrimEnd(' ', '%')).ToArray();
-            q.Notice = "Расширенный поиск" + (dropped.Length > 0 ? " · снят фильтр «" + string.Join("», «", dropped) + "»" : " · ниже минимумы") +
-                (q.Value == null ? " · без оценки" : "");
+            var dropped = stats.ExceptBy(page.Broadened.Select(k => k.Key), k => k.Key).ToArray();
+            string filter = dropped.Length == 1 ? "снят фильтр" : "сняты фильтры";
+            q.Notice = dropped.Length == 0 ? "Расширенный поиск · ниже минимумы" :
+                Comparison.CasterAccessory(target) ? "Поиск расширен  ·  вне фильтров\n" + string.Join("   ·   ", dropped.Select(k => k.Summary)) :
+                $"Расширенный поиск · {filter} «" + string.Join("», «", dropped.Select(k => k.Label.TrimEnd(' ', '%'))) + "»";
+            if (q.Value == null) q.Notice += " · без оценки";
             if (q.Reason == "") q.Reason = "Сравнение с менее строгими фильтрами. Проверь цену вручную.";
         }
         q.Trade = link;

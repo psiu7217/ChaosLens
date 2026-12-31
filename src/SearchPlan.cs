@@ -18,8 +18,26 @@ internal static class SearchPlan
         }
         var keys = initial;
         var last = query;
+        var pair = Comparison.CasterAccessory(item) ? Comparison.AccessoryPair(item, initial) : [];
         for (int step = 1; step <= 2; step++)
         {
+            if (pair.Length == 2)
+            {
+                var drop = keys.Where(k => !BuildValue.Protected(k) && !pair.Contains(k.Key))
+                    .OrderBy(k => Comparison.SpellRoll(k.Key) || k.Key == Comparison.ManaRegen)
+                    .ThenBy(k => k.Rank).FirstOrDefault();
+                keys = keys.Where(k => k != drop).Select(k =>
+                {
+                    double min = Comparison.Minimum(k);
+                    double floor = item.Layout.Floor(k.Key);
+                    return k with { SearchFloor = drop == null && pair.Contains(k.Key) && floor > 0
+                        ? Math.Min(floor, min) : min };
+                }).ToArray();
+                if (Comparison.Query(item, keys, relaxed: true) is not { } broader || JsonNode.DeepEquals(last, broader)) yield break;
+                last = broader;
+                yield return new(keys, broader);
+                continue;
+            }
             var required = keys.Where(k => !k.Secondary && k.TradeId != "@ilvl").ToArray();
             var elements = required.Where(k => k.Key.StartsWith("adds # to #")).OrderBy(k => k.Roll).ToArray();
             var optionalElement = step == 2 && elements.Length == 2 && required.Any(k => BuildValue.Anchor(k.Key))

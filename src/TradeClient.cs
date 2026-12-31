@@ -244,7 +244,7 @@ public sealed class TradeClient
         return results;
     }
 
-    static int? WeaponAffixCount(JsonObject data)
+    static int? AffixCount(JsonObject data, bool prefixesOnly = false)
     {
         // Anonymous responses nest the same named hybrid under both lines.
         // Include crafted suffixes, even if they have no explicit hash.
@@ -259,6 +259,12 @@ public sealed class TradeClient
                 foreach (var mod in mods)
                 {
                     if (mod is not JsonObject info || info["name"]?.ToString() is not { Length: > 0 } name) return null;
+                    if (prefixesOnly)
+                    {
+                        string tier = info["tier"]?.ToString() ?? "";
+                        if (tier.StartsWith('S')) continue;
+                        if (!tier.StartsWith('P')) return null;
+                    }
                     names.Add(name);
                 }
             }
@@ -294,6 +300,7 @@ public sealed class TradeClient
         bool byDamage = Comparison.ByDamage(stats);
         bool defence = Crafting.DefenceWithLight(target);
         bool equipment = BuildValue.Equipment(target);
+        bool casterAccessory = Comparison.CasterAccessory(target);
         if (equipment || defence) advantage = Comparison.Advantage(target, other);
         if (equipment && target.Explicit.Any(p => BuildValue.Anchor(p.Key) &&
             other.Explicit.GetValueOrDefault(p.Key) < p.Value)) return null;
@@ -336,9 +343,16 @@ public sealed class TradeClient
         for (int j = 0; j < stats.Length; j++)
         {
             var stat = stats[j];
+            if (stat.TradeId == Comparison.EmptyPrefixes)
+            {
+                int? open = AffixCount(data, prefixesOnly: true) is int used ? 3 - used : other.Layout.Prefixes;
+                if (open == null || open < stat.Roll) return null;
+                values[j] = open.Value;
+                continue;
+            }
             if (stat.TradeId == Comparison.EmptyMods)
             {
-                if (byDamage && WeaponAffixCount(data) is int count)
+                if (byDamage && AffixCount(data) is int count)
                 {
                     if (6 - count < stat.Roll) return null;
                     values[j] = 6 - count;
@@ -370,7 +384,8 @@ public sealed class TradeClient
                 if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if ((byDamage || defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
+            if ((byDamage || casterAccessory && (Comparison.SpellRoll(stat.Key) || stat.Key == Comparison.ManaRegen) ||
+                defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
         if (equipment && !Comparison.BaseOnly(target, stats) || defence)
@@ -387,6 +402,7 @@ public sealed class TradeClient
         string baseType = data["baseType"]?.ToString() ?? "";
         if (target.Kind == "unique" && (data["name"]?.ToString() != target.English || baseType != target.BaseEn)) return null;
         if (Comparison.RequiresBase(target, stats) && target.BaseEn != baseType) return null;
+        if (Comparison.CasterAccessory(target) && (data["fractured"]?.GetValue<bool>() ?? false) != target.Fractured) return null;
         int level = (int)Feed.Read(data["ilvl"]);
         if (stats.Any(k => k.TradeId == "@ilvl") && level < target.Level) return null;
         if ((level > 0 || target.IsWaystone) && level < Comparison.LevelFloor(target)) return null;
