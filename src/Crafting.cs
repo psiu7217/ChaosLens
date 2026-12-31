@@ -109,9 +109,40 @@ public static class Crafting
         if (label.Length > 15) label = label[..14] + "…";
         return new(key, label, roll, 100, trade, true);
     }
+    // Accuracy and light radius can be two lines of one utility suffix.
+    // Matching the top accuracy roll exactly hides almost every craft base.
+    internal static bool DefenceWithLight(Item item) =>
+        item.Kind == "magic" && item.Category == "Helmet" && item.Level > 0 &&
+        !item.Special && !item.Corrupt && !item.Fractured && item.Unknown.Count == 0 &&
+        item.Affixes.Count == 3 && item.Explicit.ContainsKey("# to accuracy rating") &&
+        item.Explicit.ContainsKey("#% increased light radius") &&
+        item.Affixes.Any(a => a.Key is "# to evasion rating" or "# to armour" or "# to maximum energy shield");
+
     public static KeyStat[] Keys(Item item)
     {
         var keys = item.Affixes.Take(2).ToList();
+        if (DefenceWithLight(item))
+        {
+            // In the manual search require the whole suffix but allow a roll
+            // anywhere in its tier. A perfect 60 should also find 41–59.
+            double accuracy = item.Explicit["#% increased light radius"] switch
+            {
+                15 => 41, 10 => 21, 5 => 10, _ => item.Explicit["# to accuracy rating"]
+            };
+            double? evasionTier = item.Explicit.GetValueOrDefault("# to evasion rating") is >= 177 and <= 207 ? 177 : null;
+            keys = item.Affixes.Select(a => a.Key switch
+            {
+                "# to accuracy rating" => a with { Label = "Меткость", Secondary = true, StrictFloor = accuracy },
+                "#% increased light radius" => a with { Label = "Радиус обзора %", Secondary = true },
+                _ => a with
+                {
+                    Label = a.Key switch { "# to evasion rating" => "К уклонению", "# to armour" => "К броне", _ => "К энергощиту" },
+                    SearchFloor = Math.Max(evasionTier ?? 0, Math.Ceiling(a.Roll * .96)),
+                    StrictFloor = evasionTier,
+                    Hint = "Сравниваем добавленную защиту на той же базе. Кнопка «Точнее» учитывает и суффикс."
+                }
+            }).OrderBy(a => a.Secondary).ToList();
+        }
         if (item.Level > 0) keys.Add(new("item_level", "Ур. предмета", item.Level, 100, "@ilvl", true));
         if (item.Quality > 20 || item.UsesCharges && item.Quality > 0)
             keys.Add(new("quality", "Качество %", item.Quality, 100, "@quality", true));

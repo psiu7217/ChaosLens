@@ -208,6 +208,28 @@ public sealed class TradeClient
         finally { gate.Release(); }
     }
 
+    static int? WeaponAffixCount(JsonObject data)
+    {
+        // Anonymous responses nest the same named hybrid under both lines.
+        // Include crafted suffixes, even if they have no explicit hash.
+        if (data["explicitMods"] is not JsonArray { Count: > 0 }) return null;
+        var names = new HashSet<string>();
+        foreach (var group in new[] { "explicitMods", "craftedMods", "fracturedMods", "desecratedMods" })
+        {
+            if (data[group] is not JsonArray entries) continue;
+            foreach (var entry in entries)
+            {
+                if (entry is not JsonObject line || line["mods"] is not JsonArray { Count: > 0 } mods) return null;
+                foreach (var mod in mods)
+                {
+                    if (mod is not JsonObject info || info["name"]?.ToString() is not { Length: > 0 } name) return null;
+                    names.Add(name);
+                }
+            }
+        }
+        return names.Count;
+    }
+
     static double[]? Rolls(JsonObject data, KeyStat[] stats, Item target, out string advantage)
     {
         advantage = "";
@@ -232,7 +254,8 @@ public sealed class TradeClient
         }
         var other = Item.Parse("Item Class: Equipment\nRarity: Rare\nComparable\n" + data["baseType"] + "\n--------\nItem Level: 80\n--------\n" + string.Join('\n', lines));
         bool byDamage = Comparison.ByDamage(stats);
-        if (Comparison.BaseMatters(target) || byDamage) advantage = Comparison.Advantage(target, other);
+        bool defence = Crafting.DefenceWithLight(target);
+        if (Comparison.BaseMatters(target) || byDamage || defence) advantage = Comparison.Advantage(target, other);
         // A rare name changes with the client language. Match the entire set of
         // explicit rolls, base and level before excluding a possible self-listing.
         if (Comparison.OpenShield(target) && data["baseType"]?.ToString() == target.BaseEn &&
@@ -274,7 +297,12 @@ public sealed class TradeClient
             var stat = stats[j];
             if (stat.TradeId == Comparison.EmptyMods)
             {
-                if (extended?["mods"]?["explicit"] is JsonArray { Count: > 0 } mods)
+                if (byDamage && WeaponAffixCount(data) is int count)
+                {
+                    if (6 - count < stat.Roll) return null;
+                    values[j] = 6 - count;
+                }
+                else if (extended?["mods"]?["explicit"] is JsonArray { Count: > 0 } mods)
                 {
                     if (6 - mods.Count < stat.Roll) return null;
                     values[j] = 6 - mods.Count;
@@ -297,7 +325,7 @@ public sealed class TradeClient
                 if (stat.TradeId == "@ar" && target.Category == "Shield" && target.Kind == "rare")
                     values[j] = Math.Round(Comparison.AtQuality(values[j], properties.GetValueOrDefault("quality")));
             }
-            if ((byDamage || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
+            if ((byDamage || defence && !stat.Secondary || stat.TradeId == "@quality" || Crafting.VerifyRolls(target)) &&
                 (values[j] < Comparison.Minimum(stat) || values[j] > stat.SearchCeiling)) return null;
         }
         return values;

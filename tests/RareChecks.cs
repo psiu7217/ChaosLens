@@ -1,4 +1,5 @@
 using ChaosLens;
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -168,5 +169,78 @@ internal static class RareChecks
             target.Level = 0;
             test(!Comparison.ByDamage(Comparison.ForTrade(target)), "missing level cannot unlock broad weapon query");
         }
+
+        string Example(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, name + "-ru.txt"));
+        var hood = Item.Parse(Example("hood"));
+        var helmet = Comparison.ForTrade(hood);
+        var baseQuery = Comparison.Query(hood, helmet)!;
+        var fullQuery = Comparison.Query(hood, helmet, strict: true)!;
+        test(hood.BaseEn == "Covert Hood" && helmet.Count(k => k.Secondary) == 2 && !hood.OpenAffix &&
+            baseQuery["stats"]![0]!["filters"]!.AsArray().Count == 1 && Min(baseQuery, "explicit.stat_53045048") == 192 &&
+            Feed.Read(baseQuery["filters"]!["type_filters"]!["filters"]!["ilvl"]!["min"]) == 81,
+            "magic hood compares the defence prefix without requiring perfect accuracy");
+        test(Comparison.HasStrictSearch(hood) && Min(fullQuery, "explicit.stat_53045048") == 177 &&
+            Min(fullQuery, "explicit.stat_803737631") == 41 && Min(fullQuery, "explicit.stat_1263695895") == 15,
+            "manual comparison requires the matching hybrid suffix tier");
+        Listing? HoodLot(int evasion, int level = 81, string suffix = "+31 to Dexterity")
+        {
+            var lot = Row("Covert Hood", [$"+{evasion} to [Evasion] Rating", suffix], level);
+            lot["item"]!["rarity"] = "Magic";
+            return TradeClient.Parse(lot, hood, helmet);
+        }
+        var basic = HoodLot(192)!;
+        test(basic.Rolls.SequenceEqual(new double[] { 192, 0, 0, 81 }) && HoodLot(191) == null && HoodLot(200, 80) == null,
+            "nearby defence, suffix optional and level mandatory");
+        var highSkill = HoodLot(199, 81, "+2 to Level of all [Minion|Minion] Skills")!;
+        var hoodPrice = LiveMarket.Estimate(hood, helmet, new[] { 1, 1, 1, 2, 4, 4, 4, 5 }
+            .Select((amount, i) => basic with { Seller = i.ToString(), Amount = amount })
+            .Append(highSkill with { Seller = "upgrade", Amount = 9 })
+            .Append(basic with { Seller = "old", Amount = 20, Indexed = now.AddDays(-8) }), 72, rates, now);
+        test(highSkill.Advantage != "" && hoodPrice.Equivalent == "3 ex" && hoodPrice.Quick == null &&
+            hoodPrice.Estimate!.Sample.Count == 8, "magic hood median excludes upgraded and stale asks");
+        test(!Crafting.DefenceWithLight(Item.Parse(Example("hood") + "\nОсквернено")), "special helmets keep their original filters");
+
+        string blade = Example("sword");
+        var sword = Item.Parse(blade);
+        var mixed = Comparison.ForTrade(sword);
+        var mixedQuery = Comparison.Query(sword, mixed)!;
+        var equipment = mixedQuery["filters"]!["equipment_filters"]!["filters"]!;
+        test(sword.Total == 391.25 && mixed[0].Roll == 423.375 && mixed[1].Roll == 192.75 &&
+            mixed[0].Label.Contains("20%") && mixed[2].Roll == 117 && mixed[3].Roll == 67.5,
+            "mixed sword actual and attainable DPS, local damage per hit");
+        test(mixedQuery["type"]!.ToString() == "Ancestral Sword" &&
+            Feed.Read(mixedQuery["filters"]!["type_filters"]!["filters"]!["ilvl"]!["min"]) == 80 &&
+            Min(mixedQuery, "explicit.stat_1037193709") == 100 && Min(mixedQuery, "explicit.stat_3336890334") == 50 &&
+            Min(mixedQuery, Comparison.EmptyMods) == 2 && Feed.Read(equipment["dps"]!["min"]) == 381 &&
+            Feed.Read(equipment["dps"]!["max"]) == 466 && Feed.Read(equipment["pdps"]!["min"]) == 163 &&
+            Feed.Read(equipment["pdps"]!["max"]) == 232, "weapon keeps level alongside five bounded damage and craft filters");
+        object Mod(string description, string name) => new { description, mods = new[] { new { name } } };
+        Listing? SwordLot(string element = "Cold", double physical = 177.5, bool extraSuffix = false)
+        {
+            var lot = Row(sword.BaseEn, [], 81);
+            var mods = new List<object> { Mod("40% increased [Physical] Damage", "Mercenary's"),
+                Mod("+79 to [Accuracy|Accuracy] Rating", "Mercenary's"), Mod($"Adds 97 to 116 [{element}] Damage", "First"),
+                Mod("Adds 8 to 139 [Lightning|Lightning] Damage", "Second"), Mod("+20 to Strength", "Suffix") };
+            if (extraSuffix) mods.Add(Mod("+10 to Dexterity", "Another"));
+            lot["item"]!["explicitMods"] = JsonSerializer.SerializeToNode(mods);
+            lot["item"]!["extended"] = new JsonObject { ["dps"] = 402.5, ["pdps"] = physical };
+            return TradeClient.Parse(lot, sword, mixed);
+        }
+        var closeBlade = SwordLot()!;
+        test(closeBlade.Rolls.SequenceEqual(new double[] { 402.5, 177.5, 106.5, 73.5, 2, 81 }) &&
+            SwordLot("Fire") == null && SwordLot(physical: 233) == null && SwordLot(extraSuffix: true) == null,
+            "local weapon checks reject wrong element, physical upgrade and extra occupied slot");
+        var bladePrice = LiveMarket.Estimate(sword, mixed, new[] {
+            closeBlade with { Seller = "one", Amount = 1 }, closeBlade with { Seller = "two", Amount = 9 },
+            closeBlade with { Seller = "three", Amount = 1, Currency = "divine" },
+            closeBlade with { Seller = "skill", Amount = 1, Currency = "chaos", Advantage = "+4" }
+        }, 7, rates, now);
+        test(bladePrice.Equivalent == "7.4 ex" && bladePrice.Quick == null && bladePrice.Estimate!.Confidence!.Score < 50,
+            "three disparate asks give a weak reference and no fast sale");
+        foreach (var uncertain in new[] { blade.Replace("+99", "+180"), blade + "\n+12 to Dexterity", blade + "\nUnknown mod" })
+            test(!Comparison.ForTrade(Item.Parse(uncertain)).Any(k => k.TradeId == Comparison.EmptyMods),
+                "do not infer free weapon slots from ambiguous modifiers");
+        test(!Comparison.ForTrade(Item.Parse(blade.Replace("от 7 до 128", "от 1 до 8"))).Any(k => k.TradeId.StartsWith("explicit.")),
+            "a weak secondary element does not over-constrain weapons");
     }
 }

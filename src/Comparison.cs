@@ -6,6 +6,7 @@ public record KeyStat(string Key, string Label, double Roll, double Rank, string
     public bool PresenceOnly { get; init; }
     public string? Hint { get; init; }
     internal double? SearchFloor { get; init; }
+    internal double? StrictFloor { get; init; }
     internal double? SearchCeiling { get; init; }
     internal bool Combined { get; init; }
     public double Min => Exact ? Roll : Roll < 15 ? Math.Floor(Roll * 9) / 10 : Math.Floor(Roll * .85);
@@ -191,16 +192,19 @@ public static partial class Comparison
         var stats = new List<object>();
         var types = new Dictionary<string, object> { { "rarity", new { option = it.Kind } } };
         if (it.OpenAffix) stats.Add(new { id = "pseudo.pseudo_number_of_empty_affix_mods", value = new { min = 1 }, disabled = false });
-        int level = LevelFloor(it, strict);
+        // Item level is a type filter. Keep it even with five damage/craft constraints.
+        bool byDamage = ByDamage(keys);
+        int level = byDamage ? it.Level : LevelFloor(it, strict);
         if (level > 0) types["ilvl"] = new { min = level };
-        var required = keys.Where(s => s.TradeId != "" && (!s.Secondary || strict)).Take(5).ToArray();
+        var required = keys.Where(s => s.TradeId != "" && (!byDamage || s.TradeId != "@ilvl") &&
+            (!s.Secondary || strict)).Take(5).ToArray();
         // Anonymous Trade rejects the sixth stat. The exact caster base and item
         // level still constrain the built-in skill when all five rolls are used.
         if (it.Granted is { } granted && BaseMatters(it) && required.Count(s => !s.TradeId.StartsWith('@')) < 5)
             stats.Add(new { id = granted.TradeId, value = new { min = granted.Roll }, disabled = false });
         foreach (var s in required)
         {
-            double min = Minimum(s, relaxed);
+            double min = strict && s.StrictFloor.HasValue ? s.StrictFloor.Value : Minimum(s, relaxed);
             if (strict && !s.Exact && !s.Combined) min = Math.Max(min, Math.Floor(s.Roll * .96));
             object range = new { min };
             // Trade stores charge savings as negative consumption.
@@ -239,7 +243,8 @@ public static partial class Comparison
         if (quote.Strict == quote.Trade) quote.Strict = "";
     }
 
-    internal static bool HasStrictSearch(Item item) => item.Kind == "rare" && !item.IsWaystone || Variant(item);
+    internal static bool HasStrictSearch(Item item) => item.Kind == "rare" && !item.IsWaystone ||
+        Variant(item) || Crafting.DefenceWithLight(item);
 
     public static string Link(JsonObject q)
     {

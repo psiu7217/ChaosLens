@@ -2,7 +2,7 @@ Unicode true
 !include "x64.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
-!define VERSION "1.9.5"
+!define VERSION "1.9.6"
 !define SOURCE "..\artifacts\win-x64"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChaosLens"
 

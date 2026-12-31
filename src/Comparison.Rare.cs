@@ -96,22 +96,66 @@ public static partial class Comparison
 
     internal static bool ByDamage(KeyStat[] keys) => keys.Any(s => s.TradeId == "@dps" && s.SearchCeiling != null);
 
+    static KeyStat[] ElementRolls(Item it, double total)
+    {
+        // Only local, explicit damage. DPS from runes or a tiny extra roll
+        // should not turn into a mandatory element on the other weapon.
+        var rolls = new List<KeyStat>();
+        foreach (var (element, label) in new[] { ("cold", "Холод"), ("lightning", "Молния"), ("fire", "Огонь") })
+        {
+            string key = $"adds # to # {element} damage";
+            if (!it.Explicit.TryGetValue(key, out double value) || value * it.Aps < total * .12 ||
+                !it.Ids.TryGetValue(key, out string? id) || !id.StartsWith("explicit.")) continue;
+            rolls.Add(new(key, label + " / удар", value, 90, id) { Hint = "Средний добавленный урон за один удар." });
+        }
+        if (rolls.Count < 2) return [];
+        var pair = rolls.OrderByDescending(r => r.Roll).Take(2).ToArray();
+        if (pair.Sum(r => r.Roll) * it.Aps < total * .35) return [];
+        return [
+            pair[0] with { SearchFloor = Math.Ceiling(pair[0].Roll * .85) },
+            pair[1] with { SearchFloor = Math.Max(1, Math.Floor(pair[1].Roll * .75)) }
+        ];
+    }
+
+    // Both rolls must fit the same weapon prefix tier. In particular, never
+    // group an arbitrary accuracy roll with a large pure physical prefix.
+    static bool HybridPhysical(Item it) =>
+        (it.Explicit.GetValueOrDefault("#% increased physical damage"), it.Explicit.GetValueOrDefault("# to accuracy rating")) is
+            (>= 15 and <= 19, >= 16 and <= 20) or (>= 20 and <= 24, >= 21 and <= 46) or
+            (>= 25 and <= 34, >= 47 and <= 72) or (>= 35 and <= 44, >= 73 and <= 97) or
+            (>= 45 and <= 54, >= 98 and <= 123) or (>= 55 and <= 64, >= 124 and <= 149) or
+            (>= 65 and <= 74, >= 150 and <= 174) or (>= 75 and <= 79, >= 175 and <= 200);
+
     static KeyStat[] DamageRolls(Item it)
     {
         double physical = AtQuality(it.Physical, it.Quality);
         double total = it.Total - it.Physical + physical;
+        var elements = ElementRolls(it, total);
+        bool mixed = elements.Length == 2;
+        string quality = it.Quality < 20 ? " (20%)" : "";
         // A bounded range keeps entry-level weapons apart from high DPS upgrades.
         var keys = new List<KeyStat>
         {
-            new("dps_total", "Урон в сек.", total, 155, "@dps")
+            new("dps_total", "Урон/с" + quality, total, 155, "@dps")
             {
-                SearchFloor = Math.Floor(total * .84), SearchCeiling = Math.Ceiling(total * 1.15),
+                SearchFloor = Math.Floor(total * (mixed ? .90 : .84)), SearchCeiling = Math.Ceiling(total * (mixed ? 1.10 : 1.15)),
                 Hint = $"Сейчас {Num(it.Total)} урона/с. Для Trade учтено качество до 20% только у физического урона."
             }
         };
         if (physical >= total * .25)
-            keys.Add(new("dps_physical", "Физ. DPS", physical, 110, "@pdps")
-                { SearchFloor = Math.Floor(physical * .8), Hint = $"Сейчас {Num(it.Physical)} физ. урона/с. Сравнение с учётом качества." });
+            keys.Add(new("dps_physical", "Физ./с" + quality, physical, 110, "@pdps")
+            {
+                SearchFloor = Math.Floor(physical * (mixed ? .85 : .8)),
+                SearchCeiling = mixed ? Math.Ceiling(physical * 1.2) : null,
+                Hint = $"Сейчас {Num(it.Physical)} физ. урона/с. Сравнение с учётом качества."
+            });
+        keys.AddRange(elements);
+        // Two elemental prefixes, the physical/accuracy hybrid and life on hit.
+        // Do not infer open slots just by subtracting the number of text lines.
+        if (mixed && it.ExplicitLines == 5 && it.Explicit.Count == 5 && it.Unknown.Count == 0 &&
+            HybridPhysical(it) && it.Explicit.ContainsKey("grants # life per enemy hit"))
+            keys.Add(new("empty_mods", "Свободно свойств", 2, 70, EmptyMods, true)
+                { Hint = "При совместном префиксе физического урона и меткости остаются два места. Сверь с Alt." });
         keys.Add(new("ilvl", "Ур. предмета", it.Level, 100, "@ilvl", true));
         return keys.ToArray();
     }

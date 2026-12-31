@@ -158,6 +158,14 @@ public static partial class LiveMarket
     static (double, string) SaleReference(Item target, KeyStat[] keys, Offer[] rows, PriceSample sample, DateTimeOffset now)
     {
         double typical = sample.AskingPrice(target.CraftBase);
+        if (Crafting.DefenceWithLight(target))
+            return (sample.Median, "Ориентир по базе, уровню и защите. «Точнее» добавит меткость и радиус обзора.");
+        if (Comparison.ByDamage(keys) && keys.Any(k => k.TradeId.StartsWith("explicit.")))
+        {
+            string warning = sample.Wide ? "Цены сильно расходятся, сверь лоты." :
+                rows.Length < 5 ? "Мало аналогов, сверь лоты." : "Проверь остальные свойства.";
+            return (typical, $"Сейчас {Num(target.Total)} урона/с. Учтены две стихии. {warning}");
+        }
         if (Comparison.ByDamage(keys))
             return (typical, "Ориентир по той же базе, уровню и урону. Ценность отдельных свойств проверь вручную.");
         if (Comparison.OpenShield(target))
